@@ -6,9 +6,11 @@ import type {
 } from '@agent-chat/contract';
 import { createAgentUIStream, createUIMessageStream, ToolLoopAgent } from 'ai';
 import type { Llm } from './llm';
+import type { GenAiSpan } from './obs/genai';
+import { baselineDecision, legacyDecision } from './router/index';
 import type {
   AgentRuntime,
-  Principal,
+  Router,
   RunStore,
   SkillRegistry,
   ToolRegistry,
@@ -22,38 +24,25 @@ Answer accurately and concisely. When you do not know, say so.`;
 export interface RuntimeOptions {
   llm: Llm;
   store: RunStore & Partial<Pick<ThreadStore, 'setRunStatus'>>;
-  /** Card 5 replaces this with a typed router; default is deterministic. */
-  decide?(input: {
-    principal: Principal;
-    messages: AgentUIMessage[];
-  }): Promise<RouteDecision>;
+  /** Typed router; when absent the deterministic legacy route is used. */
+  decide?: Router['decide'];
   /** Card 6: progressive-disclosure skills and the authorised tool boundary. */
   skills?: SkillRegistry;
   tools?: ToolRegistry;
+  /** Card 10: optional GenAI span sink injected by the app layer. */
+  telemetry?: (span: GenAiSpan) => void | Promise<void>;
 }
 
+/**
+ * Backwards-compatible deterministic decision used by direct callers. Keeps
+ * the pre-router dispatch exactly: general/fast, deep only for >800 chars.
+ */
 export function defaultDecision(messages: AgentUIMessage[]): RouteDecision {
-  const last = [...messages].reverse().find(m => m.role === 'user');
-  const text = last?.parts
-    .filter(
-      (part): part is { type: 'text'; text: string } => part.type === 'text',
-    )
-    .map(part => part.text)
-    .join('');
-  const tier = text && text.length > 800 ? 'deep' : 'fast';
-  return {
-    decisionId: `route_${crypto.randomUUID()}`,
-    skill: 'general',
-    tier,
-    needsResearch: false,
-    needsPlan: false,
-    confidence: 1,
-    margin: 1,
-    source: 'default',
-    mode: 'shadow',
-    rationale: 'baseline dispatch until the typed router is enabled',
-  };
+  return legacyDecision(messages);
 }
+
+/** The keyword baseline, used only for shadow comparison and golden scoring. */
+export { baselineDecision };
 
 function isErrorChunk(chunk: AgentUIMessageChunk): boolean {
   return (chunk as { type?: string }).type === 'error';
@@ -72,12 +61,23 @@ export function createAgentRuntime(options: RuntimeOptions): AgentRuntime {
       const { llm, store } = options;
       const decision =
         supplied ?? (options.decide ? undefined : defaultDecision(messages));
+      const beganAt = Date.now();
+      let spanRoute: string | undefined;
+      let spanTier: 'fast' | 'deep' | 'research' | undefined;
+      let spanToolCalls = 0;
+      let spanInputTokens: number | undefined;
+      let spanOutputTokens: number | undefined;
       const stream = createUIMessageStream<AgentUIMessage>({
         originalMessages: messages,
         onError: () => 'agent_error',
         async execute({ writer }) {
           const resolved =
-            decision ?? (await options.decide!({ principal, messages }));
+            decision ??
+            (await options.decide!({
+              principal,
+              messages,
+              context: { threadId, runId },
+            }));
           writer.write({
             type: 'data-route-decision',
             id: resolved.decisionId,
@@ -103,6 +103,9 @@ export function createAgentRuntime(options: RuntimeOptions): AgentRuntime {
             temperature: 0,
             id: 'agent-core',
           });
+          spanRoute = resolved.tier;
+          spanTier = resolved.tier;
+          spanToolCalls = tools ? Object.keys(tools).length : 0;
           const agentStream = await createAgentUIStream({
             agent,
             uiMessages: messages,
@@ -117,12 +120,49 @@ export function createAgentRuntime(options: RuntimeOptions): AgentRuntime {
         },
       });
 
+      // Emit once the stream actually ends: duration and status are real,
+      // not a zero-length "ok" span taken right after stream creation.
+      async function emitSpan(failed: boolean, errorType?: string) {
+        if (!options.telemetry || !spanRoute) return;
+        await Promise.resolve(
+          options.telemetry({
+            route: spanRoute,
+            operation: 'chat',
+            tier: spanTier,
+            startedAt: beganAt,
+            endedAt: Date.now(),
+            toolCalls: spanToolCalls,
+            inputTokens: spanInputTokens,
+            outputTokens: spanOutputTokens,
+            status: failed ? 'error' : 'ok',
+            errorType,
+          }),
+        ).catch(() => undefined);
+      }
+
       return new ReadableStream<AgentUIMessageChunk>({
         async start(controller) {
           try {
             let failed = false;
             for await (const chunk of stream) {
               await store.appendChunk(runId, chunk);
+              const meta = (chunk as { type?: string; metadata?: unknown })
+                .metadata;
+              if (
+                (chunk as { type?: string }).type === 'message-metadata' &&
+                meta &&
+                typeof meta === 'object'
+              ) {
+                const usage = (
+                  meta as {
+                    usage?: { inputTokens?: number; outputTokens?: number };
+                  }
+                ).usage;
+                if (usage?.inputTokens !== undefined)
+                  spanInputTokens = usage.inputTokens;
+                if (usage?.outputTokens !== undefined)
+                  spanOutputTokens = usage.outputTokens;
+              }
               if (isErrorChunk(chunk)) {
                 failed = true;
                 await store
@@ -136,6 +176,7 @@ export function createAgentRuntime(options: RuntimeOptions): AgentRuntime {
                 store.setRunStatus?.(runId, 'completed'),
               ).catch(() => undefined);
             }
+            await emitSpan(failed, failed ? 'stream_error' : undefined);
             controller.close();
           } catch (error) {
             await store.setRunStatus?.(runId, 'failed').catch(() => undefined);
@@ -151,6 +192,7 @@ export function createAgentRuntime(options: RuntimeOptions): AgentRuntime {
                 },
               })
               .catch(() => undefined);
+            await emitSpan(true, 'stream_failed');
             controller.error(error);
           } finally {
             await store.finishRun(runId).catch(() => undefined);

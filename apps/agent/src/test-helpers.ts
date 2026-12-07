@@ -2,13 +2,18 @@ import {
   createAgentRuntime,
   createLlm,
   createMockModel,
+  createRouter,
   emptySkillRegistry,
+  loadRouterConfig,
   MemoryStore,
   TierRateLimiter,
+  emptyStoreData,
 } from '@agent-chat/agent-core';
 import type { LlmConfig, StoreData } from '@agent-chat/agent-core';
 import { loadServerConfig } from './config';
 import type { Services } from './services';
+import { createGoalRunService } from './runs/service';
+import { noOpRunEvents } from './runs/events';
 
 export const TEST_ENV = {
   SESSION_SECRET: 'test-secret-at-least-32-characters-long',
@@ -18,6 +23,7 @@ export const TEST_ENV = {
 export const LLM_CONFIG: LlmConfig = {
   baseURL: 'http://localhost:4000/v1',
   routes: { fast: 'local-fast', deep: 'smart', research: 'smart-frontier' },
+  routerRoute: 'local-fast',
   provider: 'mock',
   apiKey: 'not-used-in-mock-tests',
 };
@@ -34,12 +40,49 @@ export function testServices(
   const store = new MemoryStore(data);
   const llm = createLlm(LLM_CONFIG);
   llm.model = () => createMockModel({ text: mockText, chunkDelayMs });
+  const router = createRouter({ config: loadRouterConfig(TEST_ENV) });
   const skills = emptySkillRegistry();
+  const runs = createGoalRunService({
+    config: testConfig(),
+    llm,
+    memoryStoreData: store.data,
+    planner: {
+      async plan({ revision }) {
+        return {
+          planId: `plan_test_${revision}`,
+          goal: 'test goal',
+          revision,
+          steps: [
+            {
+              stepId: `step_test_${revision}`,
+              title: 'Test step',
+              successPredicate: 'step completed',
+              status: 'pending',
+            },
+          ],
+        };
+      },
+    },
+    executor: {
+      async execute() {
+        return { predicatePassed: true, summary: 'done', costUnits: 1 };
+      },
+    },
+  });
   return {
     store,
-    runtime: createAgentRuntime({ llm, store, skills }),
+    router,
+    runtime: createAgentRuntime({
+      llm,
+      store,
+      skills,
+      decide: router.decide,
+    }),
     limiter: new TierRateLimiter(),
     llmConfig: LLM_CONFIG,
+    runs,
+    runEvents: noOpRunEvents,
+    inngestFunctions: [],
     skills,
     async close() {
       await store.close();

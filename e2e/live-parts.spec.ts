@@ -1,18 +1,25 @@
-import { planRunStream } from '@agent-chat/contract/fixtures';
+import {
+  citationFixture,
+  invalidPartFixtures,
+  planRunStream,
+  stepFixture,
+} from '@agent-chat/contract/fixtures';
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 /**
- * The mock model on `/chat` only emits text and a route decision, so this
- * spec intercepts `/chat` and replays the contract's canonical `planRunStream`
- * (contract-valid UI message stream chunks) to prove the LIVE thread renders
- * the plan, step and citation parts.
+ * The mock model on `/chat` only emits text and a route decision, so these
+ * specs intercept `/chat` and replay contract-valid UI message stream chunks
+ * to prove the LIVE thread renders (and safely rejects) the plan, step and
+ * citation parts.
  */
-const sse = [...planRunStream.map(c => JSON.stringify(c)), '[DONE]']
-  .map(line => `data: ${line}\n\n`)
-  .join('');
+const sse = (chunks: readonly unknown[]) =>
+  [...chunks.map(c => JSON.stringify(c)), '[DONE]']
+    .map(line => `data: ${line}\n\n`)
+    .join('');
 
-test('live thread renders plan, step and citation parts', async ({ page }) => {
+/** Replay `chunks` for every `/chat` call (plus the CORS preflight). */
+async function replayChat(page: Page, chunks: readonly unknown[]) {
   await page.route('**/chat', async route => {
     const origin = route.request().headers()['origin'] ?? '*';
     const cors = {
@@ -31,22 +38,30 @@ test('live thread renders plan, step and citation parts', async ({ page }) => {
         'content-type': 'text/event-stream',
         'x-vercel-ai-ui-message-stream': 'v1',
       },
-      body: sse,
+      body: sse(chunks),
     });
   });
+}
 
+/** Open the live thread and send one message once the composer enables. */
+async function sendMessage(page: Page, text: string) {
   await page.goto('/');
   const input = page.getByRole('textbox', { name: 'Message' });
   const send = page.getByRole('button', { name: 'Send message' });
   await expect(send).toBeDisabled();
-  await input.fill('Research the benchmark');
+  await input.fill(text);
   for (let attempt = 0; attempt < 10 && (await send.isDisabled()); attempt++) {
     await input.fill('');
-    await input.fill('Research the benchmark');
+    await input.fill(text);
     await page.waitForTimeout(50);
   }
   await expect(send).toBeEnabled();
   await send.click();
+}
+
+test('live thread renders plan, step and citation parts', async ({ page }) => {
+  await replayChat(page, planRunStream);
+  await sendMessage(page, 'Research the benchmark');
 
   await expect(page.getByTestId('plan-part')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByTestId('step-part').first()).toBeVisible();
@@ -57,4 +72,38 @@ test('live thread renders plan, step and citation parts', async ({ page }) => {
 
   const results = await new AxeBuilder({ page }).analyze();
   expect(results.violations).toEqual([]);
+});
+
+test('live thread drops contract-invalid parts instead of rendering them', async ({
+  page,
+}) => {
+  // Same run shape as `planRunStream`, but with the contract's must-reject
+  // plan / step / citation fixtures (javascript: URL, revision 4, attempt 0).
+  const invalid = planRunStream.map(chunk => {
+    if (chunk.type === 'data-plan') {
+      return { ...chunk, data: invalidPartFixtures.plan };
+    }
+    if (chunk.type === 'data-step') {
+      return { ...chunk, data: { ...stepFixture, attempt: 0 } };
+    }
+    if (chunk.type === 'data-citation') {
+      return {
+        ...chunk,
+        data: { ...citationFixture, url: 'javascript:alert(1)' },
+      };
+    }
+    return chunk;
+  });
+  await replayChat(page, invalid);
+  await sendMessage(page, 'Research the benchmark');
+
+  // The run still completes and streams its text...
+  await expect(page.getByText('Reading benchmark sources.')).toBeVisible({
+    timeout: 10_000,
+  });
+  // ...but no invalid part reaches the DOM.
+  await expect(page.getByTestId('plan-part')).toHaveCount(0);
+  await expect(page.getByTestId('step-part')).toHaveCount(0);
+  await expect(page.getByTestId('citation-part')).toHaveCount(0);
+  await expect(page.locator('a[href^="javascript:" i]')).toHaveCount(0);
 });

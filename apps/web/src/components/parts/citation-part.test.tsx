@@ -1,4 +1,7 @@
-import { citationFixture } from '@agent-chat/contract/fixtures';
+import {
+  citationFixture,
+  invalidPartFixtures,
+} from '@agent-chat/contract/fixtures';
 import type { Citation } from '@agent-chat/contract';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -49,5 +52,34 @@ describe('CitationPart', () => {
       />,
     );
     expect(screen.getByText(citationFixture.excerpt)).toBeTruthy();
+  });
+
+  it('renders nothing for the contract-invalid javascript: URL fixture', () => {
+    render(
+      <CitationPart
+        {...part(invalidPartFixtures.citation, 'citation', 'cit_bad')}
+      />,
+    );
+    expect(screen.queryByTestId('citation-part')).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('rejects a data: URL and other non-http schemes', () => {
+    for (const url of ['data:text/html,x', 'ftp://example.test/x']) {
+      render(
+        <CitationPart
+          {...part({ ...citationFixture, url }, 'citation', 'cit_bad')}
+        />,
+      );
+      expect(screen.queryByTestId('citation-part')).toBeNull();
+    }
+  });
+
+  it('rejects a citation with no url and a null payload', () => {
+    const { url: _url, ...noUrl } = citationFixture;
+    render(<CitationPart {...part(noUrl, 'citation', 'cit_bad')} />);
+    expect(screen.queryByTestId('citation-part')).toBeNull();
+    render(<CitationPart {...part(null, 'citation', 'cit_bad')} />);
+    expect(screen.queryByTestId('citation-part')).toBeNull();
   });
 });

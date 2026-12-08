@@ -1,4 +1,7 @@
-import { stepFixture } from '@agent-chat/contract/fixtures';
+import {
+  invalidPartFixtures,
+  stepFixture,
+} from '@agent-chat/contract/fixtures';
 import type { Step } from '@agent-chat/contract';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -40,5 +43,21 @@ describe('StepPart', () => {
       'failed',
     );
     expect(screen.getByText('fetch failed')).toBeTruthy();
+  });
+
+  it('renders nothing for the contract-invalid step fixture', () => {
+    render(
+      <StepPart {...part(invalidPartFixtures.step, 'step', 'step_bad')} />,
+    );
+    expect(screen.queryByTestId('step-part')).toBeNull();
+  });
+
+  it('renders nothing for an unknown status', () => {
+    render(
+      <StepPart
+        {...part({ ...stepFixture, status: 'exploded' }, 'step', 'step_bad')}
+      />,
+    );
+    expect(screen.queryByTestId('step-part')).toBeNull();
   });
 });

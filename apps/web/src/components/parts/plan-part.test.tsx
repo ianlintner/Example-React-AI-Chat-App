@@ -1,4 +1,7 @@
-import { planFixture } from '@agent-chat/contract/fixtures';
+import {
+  invalidPartFixtures,
+  planFixture,
+} from '@agent-chat/contract/fixtures';
 import type { Plan } from '@agent-chat/contract';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -29,5 +32,21 @@ describe('PlanPart', () => {
       expect(screen.getByText(step.title)).toBeTruthy();
     }
     expect(screen.getByText(/Revision 0 · 3 steps/)).toBeTruthy();
+  });
+
+  it('renders nothing for the contract-invalid plan fixture', () => {
+    render(
+      <PlanPart {...part(invalidPartFixtures.plan, 'plan', 'plan_bad')} />,
+    );
+    expect(screen.queryByTestId('plan-part')).toBeNull();
+  });
+
+  it('does not throw on a partial plan without steps', () => {
+    render(
+      <PlanPart
+        {...part({ planId: 'plan_partial', goal: 'g', revision: 0 }, 'plan')}
+      />,
+    );
+    expect(screen.queryByTestId('plan-part')).toBeNull();
   });
 });

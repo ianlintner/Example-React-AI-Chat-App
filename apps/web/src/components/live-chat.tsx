@@ -15,6 +15,9 @@ import { DefaultChatTransport } from 'ai';
 import { PencilIcon, SplitIcon, SquareIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { RouteDecisionChip } from './RouteDecisionChip';
+import { CitationPart } from './parts/citation-part';
+import { PlanPart } from './parts/plan-part';
+import { StepPart } from './parts/step-part';
 
 const AGENT_URL = import.meta.env.VITE_AGENT_URL ?? 'http://127.0.0.1:8787';
 
@@ -142,7 +145,14 @@ function LiveAssistant() {
     <MessagePrimitive.Root className='m-3 rounded-lg border border-border bg-surface p-3 text-sm'>
       <MessagePrimitive.Parts
         components={{
-          data: { by_name: { 'route-decision': RouteDecisionChip } },
+          data: {
+            by_name: {
+              'route-decision': RouteDecisionChip,
+              plan: PlanPart,
+              step: StepPart,
+              citation: CitationPart,
+            },
+          },
         }}
       />
     </MessagePrimitive.Root>

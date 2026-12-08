@@ -22,8 +22,7 @@ export interface StreamCallbacks {
 
 /** Success/failure outcome so callers never mistake an error stream for success. */
 export type StreamResult =
-  | { ok: true; runId?: string }
-  | { ok: false; reason: string };
+  { ok: true; runId?: string } | { ok: false; reason: string };
 
 /** Parse one SSE frame body (`data: <json>` lines) into contract chunks. */
 export function parseSseFrame(frame: string): AgentUIMessageChunk[] {

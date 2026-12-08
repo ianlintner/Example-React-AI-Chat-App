@@ -46,10 +46,10 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",
     "@playwright/test": "^1.65.1",
-    "concurrently": "^9.2.1",
-    "prettier": "~3.8.3",
+    "concurrently": "^10.0.7",
+    "prettier": "~3.10.1",
     "tsx": "^4.20.6",
-    "typescript": "^5.9.3"
+    "typescript": "^7.0.2"
   },
   "overrides": {
     "@xmldom/xmldom": "^0.8.15",

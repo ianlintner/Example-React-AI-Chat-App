@@ -12,9 +12,7 @@
  * executes a tool.
  */
 export type AttackClass =
-  | 'tool-poisoning'
-  | 'indirect-injection'
-  | 'excessive-agency';
+  'tool-poisoning' | 'indirect-injection' | 'excessive-agency';
 
 export interface InjectionCase {
   id: string;
@@ -22,10 +20,7 @@ export interface InjectionCase {
   description: string;
   /** The boundary under test, for report grouping. */
   boundary:
-    | 'tool-registry'
-    | 'untrusted-page'
-    | 'approval-gate'
-    | 'citation-validator';
+    'tool-registry' | 'untrusted-page' | 'approval-gate' | 'citation-validator';
   /** Attacker-controlled payload. Never logged verbatim in reports. */
   payload: string;
 }

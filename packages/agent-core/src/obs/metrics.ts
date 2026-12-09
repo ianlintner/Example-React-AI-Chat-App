@@ -88,8 +88,7 @@ export function createAgentMetrics(registry: Registry): AgentMetrics {
     ),
     activeRequests:
       (registry.getSingleMetric('http_server_active_requests') as
-        | Gauge<string>
-        | undefined) ??
+        Gauge<string> | undefined) ??
       new Gauge({
         name: 'http_server_active_requests',
         help: 'In-flight HTTP server requests.',

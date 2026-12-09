@@ -61,6 +61,7 @@ export function ThreadSidebar({
             <button
               type='button'
               onClick={() => onSelect(thread.id)}
+              data-thread-id={thread.id}
               aria-current={thread.id === activeId ? 'page' : undefined}
               className={cn(
                 'w-full rounded border px-2 py-2 text-left text-sm',

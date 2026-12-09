@@ -45,7 +45,17 @@ test('command palette and mobile sheet are keyboard accessible', async ({
   await page.goto('/?state=empty');
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible();
   await page.waitForLoadState('networkidle');
-  await page.keyboard.press('Control+k');
+  // The production bundle hydrates after networkidle under parallel load;
+  // retry the shortcut until the shell's keydown listener is attached.
+  for (let attempt = 0; attempt < 10; attempt++) {
+    await page.keyboard.press('Control+k');
+    if (
+      await page.getByRole('dialog', { name: 'Command palette' }).isVisible()
+    ) {
+      break;
+    }
+    await page.waitForTimeout(100);
+  }
   await expect(
     page.getByRole('dialog', { name: 'Command palette' }),
   ).toBeVisible();

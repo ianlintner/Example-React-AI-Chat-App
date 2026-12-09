@@ -27,13 +27,14 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
  * A terminal status always wins over `pending` (chunks can arrive out of
  * order), and the full payload is rendered verbatim — never truncated.
  */
-const statuses = new Map<string, ApprovalRequest['status']>();
+let statuses = new Map<string, ApprovalRequest['status']>();
 const listeners = new Set<() => void>();
 
 function record(id: string, status: ApprovalRequest['status']): void {
   const current = statuses.get(id);
   if (current === status || (status === 'pending' && current)) return;
-  statuses.set(id, status);
+  // Replace the map so useSyncExternalStore sees a new snapshot identity.
+  statuses = new Map(statuses).set(id, status);
   listeners.forEach(listener => listener());
 }
 
@@ -43,10 +44,8 @@ function subscribe(listener: () => void): () => void {
 }
 
 type StatusesSnapshot = ReadonlyMap<string, ApprovalRequest['status']>;
-let snapshot: StatusesSnapshot = statuses;
 function getSnapshot(): StatusesSnapshot {
-  if (snapshot !== statuses) snapshot = statuses;
-  return snapshot;
+  return statuses;
 }
 
 export interface ApprovalPartProps extends DataMessagePartProps<unknown> {

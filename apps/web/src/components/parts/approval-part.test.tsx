@@ -242,6 +242,36 @@ describe('ApprovalPart', () => {
     ).toBe('approved');
   });
 
+  it('propagates a decision to every copy with the same approvalId', async () => {
+    mockFetch();
+    render(
+      <>
+        <ApprovalPart
+          {...part({
+            ...approvalRequestFixture,
+            approvalId: 'appr_shared',
+          })}
+        />
+        <ApprovalPart
+          {...part({
+            ...approvalRequestFixture,
+            approvalId: 'appr_shared',
+          })}
+        />
+      </>,
+    );
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Approve web_fetch' })[0]!,
+    );
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByTestId('approval-part')
+          .every(card => card.getAttribute('data-status') === 'approved'),
+      ).toBe(true),
+    );
+  });
+
   it('drops contract-invalid payloads', () => {
     render(<ApprovalPart {...part(invalidPartFixtures['approval-request'])} />);
     expect(screen.queryByTestId('approval-part')).toBeNull();

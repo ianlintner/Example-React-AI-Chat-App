@@ -13,85 +13,185 @@ import {
 import { useChatRuntime } from '@assistant-ui/react-ai-sdk';
 import { DefaultChatTransport } from 'ai';
 import { PencilIcon, SplitIcon, SquareIcon } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import type { AgentUIMessage } from '@agent-chat/contract';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RouteDecisionChip } from './RouteDecisionChip';
 import { CitationPart } from './parts/citation-part';
 import { PlanPart } from './parts/plan-part';
+import { RunResume } from './parts/run-resume';
 import { StepPart } from './parts/step-part';
-
-const AGENT_URL = import.meta.env.VITE_AGENT_URL ?? 'http://127.0.0.1:8787';
-
-const liveThread: ThreadSummary = {
-  id: 'live',
-  title: 'Agent session',
-  updated: 'now',
-  status: 'idle',
-};
+import { AGENT_URL, fetchThread, useThreads } from '@/lib/use-threads';
+import { rememberRun, useRunResume } from '@/lib/use-run-resume';
 
 /**
  * Real chat: assistant-ui runtime over the contract's `/chat` stream, inside
  * the Instrument Panel shell. Fixture-driven states live in StatePreview.
+ * Threads come from the agent's CRUD routes; selecting one remounts the
+ * runtime with that thread's persisted history.
  */
 export function LiveChat() {
-  const [threadId, setThreadId] = useState(
-    () => `thr_web_${crypto.randomUUID()}`,
+  const { threads, activeId, select, create, refresh } = useThreads();
+  const resume = useRunResume();
+  // Fresh visits start on an unsent local draft; reloads restore the selected
+  // thread from the URL. Loading the list must not change the current thread
+  // under a user who is already typing.
+  const [draftId] = useState(() => `thr_web_${crypto.randomUUID()}`);
+  const selectedId = activeId ?? draftId;
+
+  const onSelectThread = useCallback(
+    (id: string) => {
+      if (id === 'new') {
+        void create().then(() => refresh());
+        return;
+      }
+      select(id);
+    },
+    [create, refresh, select],
   );
-  const transport = useMemo(
-    () =>
-      new DefaultChatTransport({
-        api: `${AGENT_URL}/chat`,
-        credentials: 'include',
-        prepareSendMessagesRequest: ({ id, messages }) => ({
-          body: { id: id || threadId, messages, trigger: 'submit-message' },
-        }),
+
+  return (
+    <LiveRuntime
+      key={selectedId}
+      threadId={selectedId}
+      threads={threads}
+      resume={resume}
+      onSelectThread={onSelectThread}
+    />
+  );
+}
+
+type Resume = ReturnType<typeof useRunResume>;
+
+/** One runtime instance per selected thread, seeded with its history. */
+function LiveRuntime({
+  threadId,
+  threads,
+  resume,
+  onSelectThread,
+}: {
+  threadId: string;
+  threads: ReturnType<typeof useThreads>['threads'];
+  resume: Resume;
+  onSelectThread: (id: string) => void;
+}) {
+  const [history, setHistory] = useState<AgentUIMessage[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchThread(threadId)
+      .then(detail => {
+        if (!cancelled) setHistory(detail.messages);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHistory([]);
+          setLoadError('History could not be loaded.');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [threadId]);
+
+  const transport = useMemo(() => {
+    // Capture the server-allocated run id from /chat's response header so a
+    // reload mid-run can probe GET /runs/:runId and re-attach its progress.
+    const observedFetch: typeof fetch = async (input, init) => {
+      const response = await fetch(input, init);
+      const runId = response.headers.get('x-run-id');
+      if (runId) rememberRun(runId);
+      return response;
+    };
+    return new DefaultChatTransport({
+      api: `${AGENT_URL}/chat`,
+      credentials: 'include',
+      fetch: observedFetch,
+      prepareSendMessagesRequest: ({ id, messages }) => ({
+        body: { id: id || threadId, messages, trigger: 'submit-message' },
       }),
-    [threadId],
-  );
+    });
+  }, [threadId]);
+
   const runtime = useChatRuntime({
     transport,
-    onThreadIdChange: next => setThreadId(next ?? threadId),
+    messages: history.length ? history : undefined,
   });
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <LiveShell threadId={threadId} />
+      <LiveShell
+        threadId={threadId}
+        threads={threads}
+        resume={resume}
+        loadError={loadError}
+        onSelectThread={onSelectThread}
+      />
     </AssistantRuntimeProvider>
   );
 }
 
 /** Inside the provider so runtime state/actions are available to the shell. */
-function LiveShell({ threadId }: { threadId: string }) {
+function LiveShell({
+  threadId,
+  threads,
+  resume,
+  loadError,
+  onSelectThread,
+}: {
+  threadId: string;
+  threads: ReturnType<typeof useThreads>['threads'];
+  resume: Resume;
+  loadError: string | null;
+  onSelectThread: (id: string) => void;
+}) {
   const aui = useAui();
   const isRunning = useAuiState(s => s.thread.isRunning);
+  const active = threads.find(thread => thread.threadId === threadId);
   const thread: ThreadSummary = {
-    ...liveThread,
     id: threadId,
-    status: isRunning ? 'running' : 'idle',
+    title: active?.title ?? 'Agent session',
+    updated: active?.updatedAt.slice(0, 10) ?? 'now',
+    status: isRunning || resume.resumable ? 'running' : 'idle',
   };
   const state = useMemo(
     () => ({
-      label: isRunning ? 'Running' : 'Ready',
-      status: (isRunning ? 'running' : 'idle') as 'running' | 'idle',
+      label: isRunning ? 'Running' : resume.resumable ? 'Resuming' : 'Ready',
+      status: (isRunning || resume.resumable ? 'running' : 'idle') as
+        'running' | 'idle',
       messages: [],
     }),
-    [isRunning],
+    [isRunning, resume.resumable],
   );
 
   return (
     <AppShell
       thread={thread}
-      threads={[thread]}
+      threads={
+        threads.length
+          ? threads.map(item => ({
+              id: item.threadId,
+              title: item.title,
+              updated: item.updatedAt.slice(0, 10),
+              status: 'idle' as const,
+            }))
+          : [thread]
+      }
       state={state}
       messages={[]}
       onSend={() => {}}
       onStop={() => aui.thread.cancelRun()}
-      onSelectThread={id => {
-        if (id === 'new') aui.threads.switchToNewThread();
-      }}
+      onSelectThread={onSelectThread}
       onBranch={() => {}}
       onEdit={() => {}}
       composer={<LiveComposer />}
     >
+      {loadError ? (
+        <p role='status' className='m-3 text-sm text-err'>
+          {loadError}
+        </p>
+      ) : null}
+      {resume.run ? <RunResume run={resume.run} /> : null}
       <ThreadPrimitive.Root className='h-full'>
         <ThreadPrimitive.Viewport className='h-full overflow-y-auto'>
           <ThreadPrimitive.Empty>

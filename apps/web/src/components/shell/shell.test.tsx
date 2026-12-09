@@ -49,6 +49,21 @@ describe('shell panels', () => {
     expect(screen.getAllByTestId('run-status')).toHaveLength(2);
   });
 
+  it('switches threads when a different row is clicked', () => {
+    const onSelect = vi.fn();
+    render(
+      <ThreadSidebar
+        threads={threads}
+        activeId='thr_1'
+        onSelect={onSelect}
+        onNew={vi.fn()}
+        onOpenPalette={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Run two/ }));
+    expect(onSelect).toHaveBeenCalledWith('thr_2');
+  });
+
   it('sends a trimmed message and clears the composer', () => {
     const onSend = vi.fn();
     render(<Composer running={false} onSend={onSend} onStop={vi.fn()} />);

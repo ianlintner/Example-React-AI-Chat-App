@@ -16,6 +16,7 @@ import { PencilIcon, SplitIcon, SquareIcon } from 'lucide-react';
 import type { AgentUIMessage } from '@agent-chat/contract';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RouteDecisionChip } from './RouteDecisionChip';
+import { ApprovalPart } from './parts/approval-part';
 import { CitationPart } from './parts/citation-part';
 import { PlanPart } from './parts/plan-part';
 import { RunResume } from './parts/run-resume';
@@ -279,6 +280,7 @@ function LiveAssistant() {
         components={{
           data: {
             by_name: {
+              'approval-request': ApprovalPart,
               'route-decision': RouteDecisionChip,
               plan: PlanPart,
               step: StepPart,

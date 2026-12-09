@@ -21,6 +21,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "typecheck:workspaces": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
+    "pretest": "node scripts/link-vitest-jsdom.mjs",
     "test:workspaces": "npm run test --workspaces --if-present",
     "eval": "tsx scripts/eval.mjs",
     "eval:live": "EVAL_MODE=live tsx scripts/eval.mjs",

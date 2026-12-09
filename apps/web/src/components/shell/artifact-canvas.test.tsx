@@ -2,7 +2,13 @@ import {
   artifactFixture,
   invalidPartFixtures,
 } from '@agent-chat/contract/fixtures';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   ArtifactCanvasContext,
@@ -31,7 +37,7 @@ afterEach(cleanup);
 
 const THREAD = 'thr_artifact_test';
 
-function Harness() {
+function StatefulHarness() {
   const state = useArtifactCanvas(THREAD);
   return (
     <>
@@ -61,24 +67,60 @@ function control(
 
 describe('artifact store', () => {
   it('replaces a version in place and keeps earlier versions selectable', () => {
+    render(<StatefulHarness />);
+    // Parts are recorded by the inline chip after the shell has mounted.
     recordArtifact(THREAD, artifactFixture);
     recordArtifact(THREAD, {
       ...artifactFixture,
       version: 2,
       content: '# Recommendation v2\n\nUse **pgvector**.\n',
     });
-    render(
-      <ArtifactCanvasContext.Provider value={control()}>
-        <ArtifactCanvas threadId={THREAD} state={control()} />
-      </ArtifactCanvasContext.Provider>,
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open canvas' }));
+    const panel = screen.getByTestId('artifact-canvas');
     expect(screen.getByTestId('artifact-version').textContent).toContain('v2');
     expect(screen.getAllByRole('button', { name: 'v1' }).length).toBe(1);
     expect(screen.getAllByRole('button', { name: 'v2' }).length).toBe(1);
-    expect(screen.getByText(/Use/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'v1' }));
-    // The button is inert in this static harness but the version exists.
-    expect(screen.getAllByRole('button', { name: 'v1' }).length).toBe(1);
+    expect(
+      within(panel).getByTestId('artifact-markdown').textContent,
+    ).not.toContain('cite_001');
+    fireEvent.click(within(panel).getByRole('button', { name: 'v1' }));
+    expect(screen.getByTestId('artifact-version').textContent).toContain('v1');
+    expect(
+      within(panel).getByTestId('artifact-markdown').textContent,
+    ).toContain('cite_001');
+    fireEvent.click(within(panel).getByRole('button', { name: 'v2' }));
+    expect(screen.getByTestId('artifact-version').textContent).toContain('v2');
+  });
+
+  it('does not leak artifacts that share an id across threads', () => {
+    recordArtifact(THREAD, artifactFixture);
+    recordArtifact('thr_other', {
+      ...artifactFixture,
+      version: 3,
+      content: '# From another thread\n',
+    });
+    // The bug previously matched the other thread's entry by its artifactId.
+    const state = control();
+    const { unmount } = render(
+      <ArtifactCanvas threadId={THREAD} state={state} />,
+    );
+    expect(screen.queryByText('From another thread')).toBeNull();
+    unmount();
+    recordArtifact(THREAD, {
+      ...artifactFixture,
+      artifactId: 'art_shared',
+      title: 'Shared id',
+    });
+    recordArtifact('thr_other', {
+      ...artifactFixture,
+      artifactId: 'art_shared',
+      version: 4,
+      title: 'Other shared id',
+    });
+    render(<ArtifactCanvas threadId={THREAD} state={state} />);
+    // Other artifacts includes the current one, but never the foreign entry.
+    const nav = screen.getByRole('navigation', { name: 'Other artifacts' });
+    expect(within(nav).queryByText(/Other shared id/)).toBeNull();
   });
 
   it('rejects invalid payloads without throwing', () => {
@@ -184,14 +226,31 @@ describe('artifact kinds', () => {
 
 describe('canvas interactions', () => {
   it('opens from a trigger, closes on Escape and restores focus', () => {
-    render(<Harness />);
+    render(<StatefulHarness />);
     const trigger = screen.getByRole('button', { name: 'Open canvas' });
     trigger.focus();
     fireEvent.click(trigger);
     const panel = screen.getByTestId('artifact-canvas');
     expect(panel).toBeTruthy();
+    // Escape outside the non-modal panel must not close it.
     fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('artifact-canvas')).toBeTruthy();
+    fireEvent.keyDown(panel, { key: 'Escape' });
     expect(screen.queryByTestId('artifact-canvas')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it('lets Tab leave the non-modal desktop panel', () => {
+    render(<StatefulHarness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open canvas' }));
+    const panel = screen.getByTestId('artifact-canvas');
+    const close = within(panel).getByRole('button', {
+      name: 'Close artifacts canvas',
+    });
+    close.focus();
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(document, { key: 'Tab' });
+    // No modal trap is installed: the browser is free to move focus onward.
+    expect(panel.getAttribute('aria-modal')).toBeNull();
   });
 });

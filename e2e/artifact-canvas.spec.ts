@@ -123,6 +123,31 @@ test.describe('artifacts canvas (desktop)', () => {
   });
 });
 
+test.describe('artifacts canvas (tablet)', () => {
+  // MobileSheet is hidden from md (768px) up, so 900px must use the panel.
+  test.use({ viewport: { width: 900, height: 900 } });
+
+  test('opens the panel at tablet width instead of a hidden sheet', async ({
+    page,
+  }) => {
+    await replayArtifacts(page);
+    await sendMessage(page);
+    const chip = page.getByTestId('artifact-part');
+    await expect(chip).toBeVisible({ timeout: 15_000 });
+    await chip.click();
+
+    const canvas = page.getByTestId('artifact-canvas');
+    await expect(canvas).toBeVisible();
+    await expect(canvas.getByTestId('artifact-version')).toContainText('v2');
+    await expect(page.getByRole('dialog', { name: 'Artifacts' })).toHaveCount(
+      0,
+    );
+
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations).toEqual([]);
+  });
+});
+
 test.describe('artifacts canvas (mobile sheet)', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 

@@ -3,10 +3,9 @@
  * mobile bottom sheet on narrow ones. One artifact per thread is selected at
  * a time; all stored versions of that artifact remain selectable.
  */
-import { useArtifact, useArtifacts, recordArtifact } from './artifact-store';
+import { useArtifact, useArtifacts, clearArtifacts } from './artifact-store';
 import { SafeArtifactBody } from './artifact-content';
 import { MobileSheet } from './mobile-sheet';
-import { useFocusTrap } from './use-focus-trap';
 import type { Artifact } from '@agent-chat/contract';
 import {
   useEffect,
@@ -15,6 +14,7 @@ import {
   useState,
   createContext,
   useContext,
+  type KeyboardEvent,
 } from 'react';
 
 /** Context bridges the inline chip (inside assistant-ui) to the shell canvas. */
@@ -46,17 +46,27 @@ export interface ArtifactCanvasState {
 export function useArtifactCanvas(threadId: string): ArtifactCanvasState {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [version, setVersion] = useState<number | null>(null);
+  /** The chip that opened the panel, so closing returns focus to it. */
+  const trigger = useRef<HTMLElement | null>(null);
   const open = (artifactId: string, requested?: number) => {
+    trigger.current = document.activeElement as HTMLElement | null;
     setSelectedId(artifactId);
     setVersion(requested ?? null);
   };
   const close = () => {
     setSelectedId(null);
     setVersion(null);
+    const previous = trigger.current;
+    trigger.current = null;
+    // Let the panel unmount before restoring focus to the trigger.
+    queueMicrotask(() => {
+      if (previous?.isConnected) previous.focus();
+    });
   };
   useEffect(() => {
     setSelectedId(null);
     setVersion(null);
+    clearArtifacts(threadId);
   }, [threadId]);
   return {
     threadId,
@@ -68,19 +78,21 @@ export function useArtifactCanvas(threadId: string): ArtifactCanvasState {
   };
 }
 
-/** One source of truth for which surface owns the focus trap. */
+/**
+ * One source of truth for which surface owns the focus trap. The sheet is
+ * hidden at md and up by Tailwind, so the split point must match 767px.
+ */
 function useNarrow(): boolean {
+  const query = '(max-width: 767px)';
   const [narrow, setNarrow] = useState(
-    () =>
-      typeof window !== 'undefined' &&
-      window.matchMedia('(max-width: 1023px)').matches,
+    () => typeof window !== 'undefined' && window.matchMedia(query).matches,
   );
   useEffect(() => {
-    const query = window.matchMedia('(max-width: 1023px)');
-    const update = () => setNarrow(query.matches);
+    const media = window.matchMedia(query);
+    const update = () => setNarrow(media.matches);
     update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
   }, []);
   return narrow;
 }
@@ -172,7 +184,12 @@ function ArtifactList({
   );
 }
 
-/** Desktop panel: its own focus trap; Escape closes and focus returns. */
+/**
+ * Desktop panel: a non-modal complementary region. Tab must be free to leave
+ * for the chat and composer, so it deliberately does not use the modal focus
+ * trap. Escape is handled on the panel itself (not window) so other dialogs
+ * such as the command palette keep their own Escape behaviour.
+ */
 function DesktopPanel({
   threadId,
   state,
@@ -182,22 +199,18 @@ function DesktopPanel({
   state: ArtifactCanvasState;
   titleId: string;
 }) {
-  const panelRef = useRef<HTMLElement>(null);
-  useFocusTrap(true, panelRef);
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') state.close();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [state.close]);
   return (
     <aside
-      ref={panelRef}
       tabIndex={-1}
       data-testid='artifact-canvas'
       role='complementary'
       aria-labelledby={titleId}
+      onKeyDown={(event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          state.close();
+        }
+      }}
       className='w-80 shrink-0 overflow-y-auto border-l border-border bg-surface p-3'
     >
       <div className='mb-3 flex items-center justify-between gap-2'>
@@ -253,9 +266,4 @@ export function ArtifactCanvas({
       ) : null}
     </>
   );
-}
-
-/** Records a contract-valid part without throwing on bad stream data. */
-export function acceptArtifact(threadId: string, data: unknown): void {
-  recordArtifact(threadId, data);
 }

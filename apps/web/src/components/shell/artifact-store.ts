@@ -67,9 +67,10 @@ function getSnapshot(): ReadonlyMap<string, ArtifactEntry> {
 
 export function useArtifacts(threadId: string): readonly ArtifactEntry[] {
   const all = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return [...all.values()].filter(entry =>
-    all.has(`${threadId}\u0000${entry.artifactId}`),
-  );
+  const prefix = `${threadId}\u0000`;
+  return [...all.entries()]
+    .filter(([key]) => key.startsWith(prefix))
+    .map(([, entry]) => entry);
 }
 
 export function useArtifact(

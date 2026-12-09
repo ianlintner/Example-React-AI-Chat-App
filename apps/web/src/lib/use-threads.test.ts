@@ -9,7 +9,7 @@ import {
   useThreads,
   writeSearchParam,
 } from './use-threads';
-import { useRunResume } from './use-run-resume';
+import { useRunResume, rememberRun } from './use-run-resume';
 
 const info = (threadId: string, title: string) => ({
   threadId,
@@ -108,43 +108,83 @@ describe('thread history hook', () => {
   });
 });
 
-describe('run resume hook', () => {
-  const record = (status: string) => ({
-    runId: 'run_1',
-    threadId: 'thr_1',
-    status,
-    goal: 'Research',
-    checkpoints: [],
-    updatedAt: '2026-12-09T00:00:00.000Z',
-  });
+describe('chat run replay hook', () => {
+  const sseStream = (chunks: unknown[]) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const text =
+          chunks.map(chunk => `data: ${JSON.stringify(chunk)}\n\n`).join('') +
+          'data: [DONE]\n\n';
+        controller.enqueue(new TextEncoder().encode(text));
+        controller.close();
+      },
+    });
+    return new Response(body, { status: 200 });
+  };
 
-  it('re-attaches to a non-terminal run from ?run=', async () => {
-    window.history.replaceState({}, '', '/?run=run_1');
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () => new Response(JSON.stringify({ run: record('running') })),
-      ),
+  it('replays a chat run from GET /chat/:runId/stream, not /runs', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/?thread=thr_1&run=run_1&resumeThread=thr_1',
     );
-    const { result } = renderHook(() => useRunResume());
-    await waitFor(() => expect(result.current.resumable).toBe(true));
-    expect(result.current.run?.goal).toBe('Research');
-    expect(result.current.runId).toBe('run_1');
+    const fetchMock = vi.fn(async () =>
+      sseStream([
+        { type: 'start', messageId: 'm1' },
+        { type: 'data-plan', id: 'p1', data: { planId: 'p1' } },
+        { type: 'text-delta', id: 't1', delta: 'Replayed' },
+        { type: 'finish', finishReason: 'stop' },
+      ]),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const { result } = renderHook(() => useRunResume('thr_1'));
+    await waitFor(() => expect(result.current.snapshot?.text).toBe('Replayed'));
+    expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe(
+      'http://127.0.0.1:8787/chat/run_1/stream?from=0',
+    );
+    expect(result.current.snapshot?.parts[0]?.name).toBe('plan');
+    await waitFor(() => expect(result.current.resumable).toBe(false));
+    expect(result.current.snapshot?.status).toBe('completed');
+    expect(
+      new URLSearchParams(window.location.search).has(ACTIVE_RUN_PARAM),
+    ).toBe(false);
   });
 
-  it('clears terminal and missing runs so later reloads do not probe', async () => {
+  it('ignores a run saved for a different thread', async () => {
+    window.history.replaceState(
+      {},
+      '',
+      '/?thread=thr_2&run=run_1&resumeThread=thr_1',
+    );
+    const fetchMock = vi.fn(async () => sseStream([]));
+    vi.stubGlobal('fetch', fetchMock);
+    const { result } = renderHook(() => useRunResume('thr_2'));
+    await waitFor(() => expect(result.current.runId).toBeNull());
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('clears the run when the replay endpoint reports a missing run', async () => {
     window.history.replaceState({}, '', '/?run=run_1');
     vi.stubGlobal(
       'fetch',
-      vi.fn(
-        async () => new Response(JSON.stringify({ run: record('completed') })),
-      ),
+      vi.fn(async () => new Response('', { status: 404 })),
     );
     const { result } = renderHook(() => useRunResume());
     await waitFor(() => expect(result.current.runId).toBeNull());
     expect(
       new URLSearchParams(window.location.search).has(ACTIVE_RUN_PARAM),
     ).toBe(false);
+  });
+
+  it('remembers the run id and its thread together', () => {
+    window.history.replaceState({}, '', '/?thread=thr_1');
+    rememberRun('run_9', 'thr_1');
+    expect(
+      new URLSearchParams(window.location.search).get(ACTIVE_RUN_PARAM),
+    ).toBe('run_9');
+    expect(
+      new URLSearchParams(window.location.search).get('resumeThread'),
+    ).toBe('thr_1');
   });
 });
 

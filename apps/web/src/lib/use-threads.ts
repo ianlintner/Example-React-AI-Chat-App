@@ -6,7 +6,6 @@
  */
 import type { AgentUIMessage } from '@agent-chat/contract';
 import { useCallback, useEffect, useState } from 'react';
-import type { RunStatus } from '@/components/shell/thread-sidebar';
 
 export const AGENT_URL =
   import.meta.env.VITE_AGENT_URL ?? 'http://127.0.0.1:8787';
@@ -154,9 +153,4 @@ export function useThreads(initialId?: string | null): UseThreads {
   );
 
   return { threads, activeId, loading, error, select, create, refresh };
-}
-
-/** Status pill used for a thread whose run is known to be non-terminal. */
-export function runStatusFor(active: boolean): RunStatus {
-  return active ? 'running' : 'idle';
 }

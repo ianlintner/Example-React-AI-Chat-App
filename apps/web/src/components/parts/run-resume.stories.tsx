@@ -1,41 +1,21 @@
-import type { GoalRunRecord } from '@/lib/use-run-resume';
+import type { ChatRunSnapshot } from '@/lib/use-run-resume';
+import {
+  citationFixture,
+  planFixture,
+  stepFixture,
+} from '@agent-chat/contract/fixtures';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { RunResume } from './run-resume';
 
-const run: GoalRunRecord = {
+const snapshot: ChatRunSnapshot = {
   runId: 'run_story',
-  threadId: 'thr_story',
-  status: 'running',
-  goal: 'Compare benchmark results across sources.',
-  plan: {
-    planId: 'plan_story',
-    goal: 'Compare benchmark results across sources.',
-    revision: 0,
-    steps: [
-      {
-        stepId: 'step_story_1',
-        title: 'Collect sources',
-        successPredicate: 'at least two sources',
-        status: 'succeeded',
-      },
-      {
-        stepId: 'step_story_2',
-        title: 'Summarize findings',
-        successPredicate: 'summary written',
-        status: 'running',
-      },
-    ],
-  },
-  checkpoints: [
-    {
-      stepId: 'step_story_1',
-      status: 'succeeded',
-      attempt: 1,
-      summary: 'Found three sources',
-    },
-    { stepId: 'step_story_2', status: 'running', attempt: 1 },
+  parts: [
+    { id: planFixture.planId, name: 'plan', data: planFixture },
+    { id: stepFixture.stepId, name: 'step', data: stepFixture },
+    { id: citationFixture.citationId, name: 'citation', data: citationFixture },
   ],
-  updatedAt: '2026-12-09T00:00:00.000Z',
+  text: 'Reading benchmark sources.',
+  status: 'running',
 };
 
 const meta = {
@@ -47,4 +27,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const InFlight: Story = { args: { run } };
+export const Resuming: Story = { args: { snapshot, live: true } };
+export const Finished: Story = {
+  args: { snapshot: { ...snapshot, status: 'completed' }, live: false },
+};

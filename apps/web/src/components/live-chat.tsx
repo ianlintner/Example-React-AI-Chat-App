@@ -31,7 +31,9 @@ import { rememberRun, useRunResume } from '@/lib/use-run-resume';
  */
 export function LiveChat() {
   const { threads, activeId, select, create, refresh } = useThreads();
-  const resume = useRunResume();
+  // The run param is only honoured when it belongs to the selected thread;
+  // switching threads clears it below so a stale run never follows us.
+  const resume = useRunResume(activeId);
   // Fresh visits start on an unsent local draft; reloads restore the selected
   // thread from the URL. Loading the list must not change the current thread
   // under a user who is already typing.
@@ -44,9 +46,10 @@ export function LiveChat() {
         void create().then(() => refresh());
         return;
       }
+      resume.clear();
       select(id);
     },
-    [create, refresh, select],
+    [create, refresh, resume, select],
   );
 
   return (
@@ -63,23 +66,22 @@ export function LiveChat() {
 type Resume = ReturnType<typeof useRunResume>;
 
 /** One runtime instance per selected thread, seeded with its history. */
-function LiveRuntime({
-  threadId,
-  threads,
-  resume,
-  onSelectThread,
-}: {
+function LiveRuntime(props: {
   threadId: string;
   threads: ReturnType<typeof useThreads>['threads'];
   resume: Resume;
   onSelectThread: (id: string) => void;
 }) {
+  // Start empty on both server and client so hydration matches; once the
+  // history request resolves, the keyed runtime remounts with saved messages.
+  // useChatRuntime reads `messages` only at creation time.
   const [history, setHistory] = useState<AgentUIMessage[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    void fetchThread(threadId)
+    setHistory([]);
+    void fetchThread(props.threadId)
       .then(detail => {
         if (!cancelled) setHistory(detail.messages);
       })
@@ -92,31 +94,56 @@ function LiveRuntime({
     return () => {
       cancelled = true;
     };
-  }, [threadId]);
+  }, [props.threadId]);
 
+  return (
+    <SeededRuntime
+      key={`${props.threadId}:${history.length}`}
+      {...props}
+      history={history}
+      loadError={loadError}
+    />
+  );
+}
+
+function SeededRuntime({
+  threadId,
+  threads,
+  resume,
+  onSelectThread,
+  history,
+  loadError,
+}: {
+  threadId: string;
+  threads: ReturnType<typeof useThreads>['threads'];
+  resume: Resume;
+  onSelectThread: (id: string) => void;
+  history: AgentUIMessage[];
+  loadError: string | null;
+}) {
   const transport = useMemo(() => {
-    // Capture the server-allocated run id from /chat's response header so a
-    // reload mid-run can probe GET /runs/:runId and re-attach its progress.
+    // Capture the server-allocated chat run id from /chat's response header.
+    // It belongs to ThreadStore; GET /chat/:id/stream replays it after reload.
     const observedFetch: typeof fetch = async (input, init) => {
       const response = await fetch(input, init);
       const runId = response.headers.get('x-run-id');
-      if (runId) rememberRun(runId);
+      if (runId) rememberRun(runId, threadId);
       return response;
     };
     return new DefaultChatTransport({
       api: `${AGENT_URL}/chat`,
       credentials: 'include',
       fetch: observedFetch,
-      prepareSendMessagesRequest: ({ id, messages }) => ({
-        body: { id: id || threadId, messages, trigger: 'submit-message' },
+      // assistant-ui's runtime id is a local id (__LOCALID_*), not the agent
+      // thread id. Always send the selected thread so /chat persists history
+      // under the thread shown in the sidebar.
+      prepareSendMessagesRequest: ({ messages }) => ({
+        body: { id: threadId, messages, trigger: 'submit-message' },
       }),
     });
   }, [threadId]);
 
-  const runtime = useChatRuntime({
-    transport,
-    messages: history.length ? history : undefined,
-  });
+  const runtime = useChatRuntime({ transport, messages: history });
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -164,6 +191,9 @@ function LiveShell({
     [isRunning, resume.resumable],
   );
 
+  const threadStatus = (id: string): 'running' | 'idle' =>
+    id === threadId && (isRunning || resume.resumable) ? 'running' : 'idle';
+
   return (
     <AppShell
       thread={thread}
@@ -173,7 +203,7 @@ function LiveShell({
               id: item.threadId,
               title: item.title,
               updated: item.updatedAt.slice(0, 10),
-              status: 'idle' as const,
+              status: threadStatus(item.threadId),
             }))
           : [thread]
       }
@@ -191,7 +221,9 @@ function LiveShell({
           {loadError}
         </p>
       ) : null}
-      {resume.run ? <RunResume run={resume.run} /> : null}
+      {resume.snapshot ? (
+        <RunResume snapshot={resume.snapshot} live={resume.resumable} />
+      ) : null}
       <ThreadPrimitive.Root className='h-full'>
         <ThreadPrimitive.Viewport className='h-full overflow-y-auto'>
           <ThreadPrimitive.Empty>

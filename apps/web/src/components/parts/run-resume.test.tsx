@@ -1,50 +1,55 @@
-import type { GoalRunRecord } from '@/lib/use-run-resume';
+import type { ChatRunSnapshot } from '@/lib/use-run-resume';
 import { cleanup, render, screen } from '@testing-library/react';
+import { planFixture, stepFixture } from '@agent-chat/contract/fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RunResume } from './run-resume';
 
 afterEach(cleanup);
 
-const run: GoalRunRecord = {
+const snapshot: ChatRunSnapshot = {
   runId: 'run_1',
-  threadId: 'thr_1',
-  status: 'running',
-  goal: 'Research the benchmark',
-  plan: {
-    planId: 'plan_1',
-    goal: 'Research the benchmark',
-    revision: 0,
-    steps: [
-      {
-        stepId: 'step_1',
-        title: 'Read sources',
-        successPredicate: 'sources read',
-        status: 'succeeded',
-      },
-    ],
-  },
-  checkpoints: [
-    { stepId: 'step_1', status: 'succeeded', attempt: 1, summary: 'done' },
+  parts: [
+    { id: planFixture.planId, name: 'plan', data: planFixture },
+    { id: stepFixture.stepId, name: 'step', data: stepFixture },
   ],
-  updatedAt: '2026-12-09T00:00:00.000Z',
+  text: 'Reading benchmark sources.',
+  status: 'running',
 };
 
 describe('RunResume', () => {
-  it('renders checkpointed progress with the contract part renderers', () => {
-    render(<RunResume run={run} />);
-    expect(screen.getByTestId('run-resume').getAttribute('data-run-id')).toBe(
-      'run_1',
-    );
+  it('renders replayed parts with the contract part renderers', () => {
+    render(<RunResume snapshot={snapshot} live />);
+    const panel = screen.getByTestId('run-resume');
+    expect(panel.getAttribute('data-run-id')).toBe('run_1');
+    expect(panel.getAttribute('data-resume-status')).toBe('running');
     expect(screen.getByTestId('plan-part')).toBeTruthy();
     expect(screen.getByTestId('step-part')).toBeTruthy();
-    expect(
-      screen.getAllByText('Research the benchmark').length,
-    ).toBeGreaterThan(0);
+    expect(screen.getByTestId('run-resume-text').textContent).toBe(
+      'Reading benchmark sources.',
+    );
   });
 
-  it('shows a planning placeholder before a plan exists', () => {
-    render(<RunResume run={{ ...run, plan: undefined, checkpoints: [] }} />);
-    expect(screen.getByText(/Planning/)).toBeTruthy();
+  it('shows the terminal status when the replay stream ends', () => {
+    render(
+      <RunResume
+        snapshot={{ ...snapshot, status: 'completed' }}
+        live={false}
+      />,
+    );
+    expect(
+      screen.getByTestId('run-resume').getAttribute('data-resume-status'),
+    ).toBe('completed');
+    expect(screen.getByText(/Resumed run run_1/)).toBeTruthy();
+  });
+
+  it('shows a replay placeholder before any chunk arrives', () => {
+    render(
+      <RunResume
+        snapshot={{ runId: 'run_1', parts: [], text: '', status: 'running' }}
+        live
+      />,
+    );
+    expect(screen.getByText(/Replaying run/)).toBeTruthy();
     expect(screen.queryByTestId('plan-part')).toBeNull();
   });
 });

@@ -2,61 +2,10 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
 /**
- * Thread history + resume. The mock model's `/chat` stream finishes almost
- * instantly, so the mid-run state is supplied by intercepting
- * `GET /runs/:runId` with a contract-valid goal-run fixture (see PR body).
- * Thread CRUD itself is exercised against the real agent server.
+ * Thread history + resume against the real agent server (LLM_PROVIDER=mock).
+ * POST /chat returns `x-run-id` for a chat run in ThreadStore; the client
+ * resumes via GET /chat/:runId/stream, not GET /runs/:runId (goal runs).
  */
-
-const runningRun = {
-  runId: 'run_resume_fixture',
-  threadId: 'thr_history_two',
-  ownerId: 'e2e',
-  goal: 'Research the benchmark',
-  status: 'running',
-  plan: {
-    planId: 'plan_resume',
-    goal: 'Research the benchmark',
-    revision: 0,
-    steps: [
-      {
-        stepId: 'step_resume_1',
-        title: 'Collect sources',
-        successPredicate: 'two sources collected',
-        status: 'succeeded',
-      },
-      {
-        stepId: 'step_resume_2',
-        title: 'Write summary',
-        successPredicate: 'summary written',
-        status: 'running',
-      },
-    ],
-  },
-  checkpoints: [
-    {
-      stepId: 'step_resume_1',
-      status: 'succeeded',
-      attempt: 1,
-      summary: 'Found two sources',
-      at: '2026-12-09T00:00:00.000Z',
-    },
-    {
-      stepId: 'step_resume_2',
-      status: 'running',
-      attempt: 1,
-      at: '2026-12-09T00:01:00.000Z',
-    },
-  ],
-  stepsExecuted: 1,
-  costUnits: 0,
-  steerInstructions: [],
-  canceled: false,
-  sideEffects: [],
-  createdAt: '2026-12-09T00:00:00.000Z',
-  updatedAt: '2026-12-09T00:01:00.000Z',
-};
-
 async function openSidebar(page: Page) {
   const toggle = page.getByRole('button', { name: 'Toggle sidebar' });
   const aside = page.locator('aside');
@@ -68,51 +17,77 @@ async function openSidebar(page: Page) {
   await expect(aside).toBeVisible();
 }
 
-test('creates two threads and switches between their histories', async ({
-  page,
-}) => {
-  await page.goto('/');
+async function newThread(page: Page, previous?: string): Promise<string> {
   await openSidebar(page);
-
-  const newButton = page.locator('aside').getByRole('button', {
-    name: 'New',
-    exact: true,
-  });
-  await newButton.click();
+  await page
+    .locator('aside')
+    .getByRole('button', { name: 'New', exact: true })
+    .click();
   await expect(page.getByTestId('thread-id')).toContainText('thr_', {
     timeout: 10_000,
   });
-  const first = (await page.getByTestId('thread-id').textContent())?.replace(
-    /^Thread:\s*/,
-    '',
-  );
+  if (previous) {
+    await expect(page.getByTestId('thread-id')).not.toHaveText(
+      `Thread: ${previous}`,
+      { timeout: 10_000 },
+    );
+  }
+  const label = await page.getByTestId('thread-id').textContent();
+  return label?.replace(/^Thread:\s*/, '') ?? '';
+}
 
-  // Selecting a thread remounts the runtime with its history; reopen the
-  // shell sidebar before creating the next one.
-  await openSidebar(page);
-  await newButton.click();
-  await expect(page.getByTestId('thread-id')).not.toHaveText(first ?? '', {
+async function send(page: Page, text: string) {
+  const input = page.getByRole('textbox', { name: 'Message' });
+  const button = page.getByRole('button', { name: 'Send message' });
+  await input.fill(text);
+  for (
+    let attempt = 0;
+    attempt < 10 && (await button.isDisabled());
+    attempt++
+  ) {
+    await input.fill('');
+    await input.fill(text);
+    await page.waitForTimeout(50);
+  }
+  await expect(button).toBeEnabled();
+  await button.click();
+}
+
+test('creates two threads, switches between their histories and keeps saved messages', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const first = await newThread(page);
+  await send(page, 'First thread question');
+  await expect(page.getByText('First thread question')).toBeVisible({
     timeout: 10_000,
   });
-  const second = (await page.getByTestId('thread-id').textContent())?.replace(
-    /^Thread:\s*/,
-    '',
-  );
-
-  await page.reload();
-  await expect(page.getByTestId('thread-id')).toHaveText(`Thread: ${second}`, {
+  await expect(page.getByText('Mock reply from the agent.')).toBeVisible({
     timeout: 10_000,
   });
 
+  const second = await newThread(page, first);
+  // Switching back must load the first thread's persisted turns into the
+  // runtime at creation time, not leave an empty thread.
   await openSidebar(page);
-  await page.locator(`aside button[data-thread-id="${first}"]`).click();
+  const firstButton = page.locator(`aside button[data-thread-id="${first}"]`);
+  await expect(firstButton).toBeVisible({ timeout: 10_000 });
+  await firstButton.click();
   await expect(page.getByTestId('thread-id')).toHaveText(`Thread: ${first}`, {
     timeout: 10_000,
   });
-  expect(new URL(page.url()).searchParams.get('thread')).toBe(first);
+  await expect(page.getByText('First thread question')).toBeVisible({
+    timeout: 10_000,
+  });
 
   await openSidebar(page);
   await page.locator(`aside button[data-thread-id="${second}"]`).click();
+  await expect(page.getByTestId('thread-id')).toHaveText(`Thread: ${second}`, {
+    timeout: 10_000,
+  });
+  await expect(page.getByText('First thread question')).toHaveCount(0);
+
+  await page.reload();
   await expect(page.getByTestId('thread-id')).toHaveText(`Thread: ${second}`, {
     timeout: 10_000,
   });
@@ -121,34 +96,66 @@ test('creates two threads and switches between their histories', async ({
   expect(results.violations).toEqual([]);
 });
 
-test('reloads mid-run, re-attaches and renders checkpointed parts', async ({
+test('reloads with a real chat run id and replays it from the server', async ({
   page,
 }) => {
-  await page.route('**/runs/run_resume_fixture', async route => {
-    const origin = route.request().headers()['origin'] ?? '*';
-    await route.fulfill({
-      status: 200,
-      headers: {
-        'content-type': 'application/json',
-        'access-control-allow-origin': origin,
-        'access-control-allow-credentials': 'true',
-      },
-      body: JSON.stringify({ run: runningRun }),
-    });
+  await page.goto('/');
+  const threadId = await newThread(page);
+
+  const chatResponse = page.waitForResponse(
+    response =>
+      response.url().endsWith('/chat') &&
+      response.request().method() === 'POST',
+  );
+  await send(page, 'Resume this run');
+  const posted = await chatResponse;
+  const runId = posted.headers()['x-run-id'];
+  expect(runId).toMatch(/^run_/);
+  await expect(page.getByText('Mock reply from the agent.')).toBeVisible({
+    timeout: 10_000,
   });
 
-  await page.goto('/?run=run_resume_fixture');
+  // No route interception: the browser really calls GET /chat/:runId/stream.
+  await page.goto(`/?thread=${threadId}&run=${runId}&resumeThread=${threadId}`);
   const resume = page.getByTestId('run-resume');
   await expect(resume).toBeVisible({ timeout: 10_000 });
-  await expect(resume).toHaveAttribute('data-run-id', 'run_resume_fixture');
-  await expect(resume.getByTestId('plan-part')).toBeVisible();
-  await expect(resume.getByTestId('step-part').first()).toBeVisible();
-  await expect(resume).toContainText('Research the benchmark');
+  await expect(resume).toHaveAttribute('data-run-id', runId ?? '');
+  await expect(resume.getByTestId('run-resume-text')).toContainText(
+    'Mock reply from the agent.',
+  );
+  // The stream ends on the server, so the header leaves "Resuming" state.
+  await expect(resume).toHaveAttribute('data-resume-status', 'completed', {
+    timeout: 10_000,
+  });
+  expect(new URL(page.url()).searchParams.has('run')).toBe(false);
 
   await page.reload();
-  await expect(page.getByTestId('run-resume')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByTestId('plan-part')).toBeVisible();
+  await expect(page.getByTestId('run-resume')).toHaveCount(0);
 
   const results = await new AxeBuilder({ page }).analyze();
   expect(results.violations).toEqual([]);
+});
+
+test('a resumed run is cleared when switching threads', async ({ page }) => {
+  await page.goto('/');
+  const first = await newThread(page);
+  const chatResponse = page.waitForResponse(
+    response =>
+      response.url().endsWith('/chat') &&
+      response.request().method() === 'POST',
+  );
+  await send(page, 'Keep this run scoped');
+  const runId = (await chatResponse).headers()['x-run-id'];
+  expect(runId).toMatch(/^run_/);
+  const second = await newThread(page, first);
+
+  await page.goto(`/?thread=${first}&run=${runId}&resumeThread=${first}`);
+  await expect(page.getByTestId('run-resume')).toBeVisible({ timeout: 10_000 });
+  await openSidebar(page);
+  await page.locator(`aside button[data-thread-id="${second}"]`).click();
+  await expect(page.getByTestId('thread-id')).toHaveText(`Thread: ${second}`, {
+    timeout: 10_000,
+  });
+  await expect(page.getByTestId('run-resume')).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.has('run')).toBe(false);
 });

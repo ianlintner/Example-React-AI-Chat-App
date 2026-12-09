@@ -1,4 +1,5 @@
 import type { ReplayPart, ChatRunSnapshot } from '@/lib/use-run-resume';
+import { ApprovalPart } from './approval-part';
 import { RouteDecisionChip } from '@/components/RouteDecisionChip';
 import { CitationPart } from './citation-part';
 import { PlanPart } from './plan-part';
@@ -29,7 +30,9 @@ export function RunResume({
         {live ? 'running' : snapshot.status}
       </p>
       {snapshot.parts.length ? (
-        snapshot.parts.map(part => <ResumePart key={part.id} part={part} />)
+        snapshot.parts.map(part => (
+          <ResumePart key={part.id} part={part} runId={snapshot.runId} />
+        ))
       ) : (
         <p className='my-1 text-fg-muted'>Replaying run…</p>
       )}
@@ -42,7 +45,7 @@ export function RunResume({
   );
 }
 
-function ResumePart({ part }: { part: ReplayPart }) {
+function ResumePart({ part, runId }: { part: ReplayPart; runId: string }) {
   const props = {
     type: 'data' as const,
     name: part.name,
@@ -50,6 +53,8 @@ function ResumePart({ part }: { part: ReplayPart }) {
     data: part.data,
   };
   switch (part.name) {
+    case 'approval-request':
+      return <ApprovalPart {...props} activeRunId={runId} />;
     case 'plan':
       return <PlanPart {...props} />;
     case 'step':

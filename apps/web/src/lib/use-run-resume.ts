@@ -126,6 +126,7 @@ function collect(snapshot: ChatRunSnapshot, chunk: AgentUIMessageChunk): void {
     typed.type === 'data-plan' ||
     typed.type === 'data-step' ||
     typed.type === 'data-citation' ||
+    typed.type === 'data-approval-request' ||
     typed.type === 'data-route-decision'
   ) {
     snapshot.parts = [

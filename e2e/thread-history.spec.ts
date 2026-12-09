@@ -37,9 +37,11 @@ async function newThread(page: Page, previous?: string): Promise<string> {
   const id = label?.replace(/^Thread:\s*/, '') ?? '';
   expect(id).not.toBe(before?.replace(/^Thread:\s*/, ''));
   if (previous) expect(id).not.toBe(previous);
-  // The server-created thread must be visible in the list before callers
-  // try to select it again.
-  await expect(page.locator(`aside button[data-thread-id="${id}"]`)).toHaveCount(1, {
+  // The server-created thread must be in the list before callers try to
+  // select it again (the sidebar itself may be collapsed at this point).
+  await expect(
+    page.locator(`aside button[data-thread-id="${id}"]`),
+  ).toHaveCount(1, {
     timeout: 10_000,
   });
   return id;

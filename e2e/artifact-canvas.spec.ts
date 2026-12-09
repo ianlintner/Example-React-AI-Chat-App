@@ -80,6 +80,56 @@ async function replayArtifacts(page: Page) {
   );
 }
 
+async function replayHistory(page: Page) {
+  const message = {
+    id: 'msg_saved_artifact',
+    role: 'assistant',
+    parts: [
+      {
+        type: 'data-artifact',
+        id: artifactFixture.artifactId,
+        data: artifactFixture,
+      },
+      {
+        type: 'data-artifact',
+        id: artifactFixture.artifactId,
+        data: {
+          ...artifactFixture,
+          version: 2,
+          content: '# Recommendation v2\n\nUse **pgvector**.\n',
+        },
+      },
+    ],
+  };
+  await page.addInitScript(
+    ({ savedId, savedMessage }) => {
+      const original = window.fetch.bind(window);
+      window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+        if (url.includes(`/threads/${savedId}`) && !init?.method) {
+          return new Response(
+            JSON.stringify({
+              threadId: savedId,
+              title: 'Saved artifact',
+              createdAt: '',
+              updatedAt: '',
+              messages: [savedMessage],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return original(input, init);
+      };
+    },
+    { savedId: 'thr_artifact_history', savedMessage: message },
+  );
+}
+
 async function sendMessage(page: Page) {
   await page.goto('/');
   const input = page.getByRole('textbox', { name: 'Message' });
@@ -171,5 +221,31 @@ test.describe('artifacts canvas (mobile sheet)', () => {
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
     await expect(chip).toBeFocused();
+  });
+});
+
+test.describe('artifacts canvas (saved history)', () => {
+  test('replayed chips keep their artifacts when the shell mounts', async ({
+    page,
+  }) => {
+    await replayHistory(page);
+    await page.goto('/?thread=thr_artifact_history');
+    const chip = page.getByRole('button', {
+      name: 'Open Local vector database recommendation v1',
+    });
+    await expect(chip).toBeVisible({ timeout: 15_000 });
+    await chip.click();
+
+    const canvas = page.getByTestId('artifact-canvas');
+    await expect(canvas).toBeVisible();
+    // Both replayed versions survived the shell's mount effect.
+    await expect(canvas.getByTestId('artifact-version')).toContainText('v1');
+    await expect(canvas.getByRole('button', { name: 'v2' })).toBeVisible();
+    await canvas.getByRole('button', { name: 'v2' }).click();
+    await expect(canvas.getByTestId('artifact-version')).toContainText('v2');
+    await expect(canvas.getByText('Recommendation v2')).toBeVisible();
+
+    const results = await new AxeBuilder({ page }).analyze();
+    expect(results.violations).toEqual([]);
   });
 });

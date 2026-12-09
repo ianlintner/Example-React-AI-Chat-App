@@ -10,13 +10,15 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { useEffect } from 'react';
 import {
   ArtifactCanvasContext,
   ArtifactCanvas,
   type ArtifactCanvasState,
   useArtifactCanvas,
+  useArtifactCanvasControl,
 } from './artifact-canvas';
-import { recordArtifact } from './artifact-store';
+import { recordArtifact, clearArtifacts } from './artifact-store';
 import { SafeArtifactBody } from './artifact-content';
 
 beforeAll(() => {
@@ -33,7 +35,11 @@ beforeAll(() => {
   }
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearArtifacts(THREAD);
+  clearArtifacts('thr_other');
+});
 
 const THREAD = 'thr_artifact_test';
 
@@ -121,6 +127,37 @@ describe('artifact store', () => {
     // Other artifacts includes the current one, but never the foreign entry.
     const nav = screen.getByRole('navigation', { name: 'Other artifacts' });
     expect(within(nav).queryByText(/Other shared id/)).toBeNull();
+  });
+
+  it('keeps artifacts recorded by history chips while the shell mounts', () => {
+    // Mirrors live-chat: child part effects run before the parent shell
+    // effect. Replaying a saved thread must not erase its own artifacts.
+    function SeededChip() {
+      const canvas = useArtifactCanvasControl();
+      useEffect(() => {
+        recordArtifact(canvas.threadId, artifactFixture);
+      }, [canvas.threadId]);
+      return (
+        <button
+          type='button'
+          onClick={() => canvas.open(artifactFixture.artifactId)}
+        >
+          Seeded chip
+        </button>
+      );
+    }
+    function SeededHarness() {
+      const state = useArtifactCanvas(THREAD);
+      return (
+        <ArtifactCanvasContext.Provider value={state}>
+          <SeededChip />
+          <ArtifactCanvas threadId={THREAD} state={state} />
+        </ArtifactCanvasContext.Provider>
+      );
+    }
+    render(<SeededHarness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Seeded chip' }));
+    expect(screen.getByTestId('artifact-markdown')).toBeTruthy();
   });
 
   it('rejects invalid payloads without throwing', () => {

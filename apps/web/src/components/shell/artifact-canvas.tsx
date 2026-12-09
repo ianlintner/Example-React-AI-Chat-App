@@ -64,9 +64,11 @@ export function useArtifactCanvas(threadId: string): ArtifactCanvasState {
     });
   };
   useEffect(() => {
-    setSelectedId(null);
-    setVersion(null);
-    clearArtifacts(threadId);
+    // Never clear on mount: history chips mount their effects before the
+    // parent shell's, and clearing here would erase what they just recorded.
+    // Clear the thread we are leaving, not the one we are entering, so the
+    // store does not grow across thread switches.
+    return () => clearArtifacts(threadId);
   }, [threadId]);
   return {
     threadId,

@@ -19,21 +19,32 @@ async function openSidebar(page: Page) {
 
 async function newThread(page: Page, previous?: string): Promise<string> {
   await openSidebar(page);
+  // The client starts on a locally generated draft id. "New" creates the
+  // thread on the server asynchronously, so wait for the selected id to
+  // change before reading it — otherwise the draft id (which never appears
+  // in the thread list) is captured and later sidebar lookups fail.
+  const threadId = page.getByTestId('thread-id');
+  const before = await threadId.textContent();
   await page
     .locator('aside')
     .getByRole('button', { name: 'New', exact: true })
     .click();
-  await expect(page.getByTestId('thread-id')).toContainText('thr_', {
+  await expect(threadId).not.toHaveText(before ?? '', { timeout: 10_000 });
+  await expect(threadId).toContainText('thr_', {
     timeout: 10_000,
   });
-  if (previous) {
-    await expect(page.getByTestId('thread-id')).not.toHaveText(
-      `Thread: ${previous}`,
-      { timeout: 10_000 },
-    );
-  }
-  const label = await page.getByTestId('thread-id').textContent();
-  return label?.replace(/^Thread:\s*/, '') ?? '';
+  const label = await threadId.textContent();
+  const id = label?.replace(/^Thread:\s*/, '') ?? '';
+  expect(id).not.toBe(before?.replace(/^Thread:\s*/, ''));
+  if (previous) expect(id).not.toBe(previous);
+  // The server-created thread must be in the list before callers try to
+  // select it again (the sidebar itself may be collapsed at this point).
+  await expect(
+    page.locator(`aside button[data-thread-id="${id}"]`),
+  ).toHaveCount(1, {
+    timeout: 10_000,
+  });
+  return id;
 }
 
 async function send(page: Page, text: string) {

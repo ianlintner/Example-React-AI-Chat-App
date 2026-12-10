@@ -1,4 +1,5 @@
 import { AppShell } from './shell/app-shell';
+import { useArtifactCanvas } from './shell/artifact-canvas';
 import type { ThreadSummary } from './shell/thread-sidebar';
 import {
   ActionBarPrimitive,
@@ -10,6 +11,7 @@ import {
   useAui,
   useAuiState,
 } from '@assistant-ui/react';
+import { ArtifactPart } from './parts/artifact-part';
 import { useChatRuntime } from '@assistant-ui/react-ai-sdk';
 import { DefaultChatTransport } from 'ai';
 import { PencilIcon, SplitIcon, SquareIcon } from 'lucide-react';
@@ -175,6 +177,7 @@ function LiveShell({
 }) {
   const aui = useAui();
   const isRunning = useAuiState(s => s.thread.isRunning);
+  const artifactCanvas = useArtifactCanvas(threadId);
   const active = threads.find(thread => thread.threadId === threadId);
   const thread: ThreadSummary = {
     id: threadId,
@@ -216,6 +219,7 @@ function LiveShell({
       onBranch={() => {}}
       onEdit={() => {}}
       composer={<LiveComposer />}
+      artifactCanvas={artifactCanvas}
     >
       {loadError ? (
         <p role='status' className='m-3 text-sm text-err'>
@@ -282,6 +286,7 @@ function LiveAssistant() {
             by_name: {
               'approval-request': ApprovalPart,
               'route-decision': RouteDecisionChip,
+              artifact: ArtifactPart,
               plan: PlanPart,
               step: StepPart,
               citation: CitationPart,

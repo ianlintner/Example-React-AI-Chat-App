@@ -65,10 +65,18 @@ const MUSIC_RESULT = {
 
 /** Fake provider responses: no network, no key, no real URLs in the report. */
 const dummyFetch: typeof globalThis.fetch = async input => {
-  const url = String(input);
-  if (url.includes('api.giphy.com'))
+  const url = new URL(String(input), 'https://eval.invalid');
+  if (
+    url.protocol === 'https:' &&
+    url.hostname === 'api.giphy.com' &&
+    url.pathname === '/v1/gifs/search'
+  )
     return new Response(JSON.stringify(GIPHY_RESULT), { status: 200 });
-  if (url.includes('itunes.apple.com'))
+  if (
+    url.protocol === 'https:' &&
+    url.hostname === 'itunes.apple.com' &&
+    url.pathname === '/search'
+  )
     return new Response(JSON.stringify(MUSIC_RESULT), { status: 200 });
   return new Response('{}');
 };

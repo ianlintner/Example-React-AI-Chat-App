@@ -15,6 +15,11 @@ import type { Execution } from './adapters/execution';
 import { executeToolCase } from './adapters/tools';
 import { executeGoalCase } from './adapters/goals';
 import { executeResearchCase } from './adapters/research';
+import {
+  DEPTH_GOAL_CASES,
+  DEPTH_RESEARCH_CASES,
+  DEPTH_TOOL_CASES,
+} from './cases/depth';
 
 async function execute(c: EvalCase): Promise<Execution> {
   switch (c.category) {
@@ -107,9 +112,9 @@ export async function runGoldenEval(
   const results = await Promise.all(ALL_EVAL_CASES.map(runCase));
   const sets = {
     routing: ROUTING_EVAL_CASES,
-    tools: TOOL_EVAL_CASES,
-    goals: GOAL_EVAL_CASES,
-    research: RESEARCH_EVAL_CASES,
+    tools: [...TOOL_EVAL_CASES, ...DEPTH_TOOL_CASES],
+    goals: [...GOAL_EVAL_CASES, ...DEPTH_GOAL_CASES],
+    research: [...RESEARCH_EVAL_CASES, ...DEPTH_RESEARCH_CASES],
   };
   const byCategory = Object.fromEntries(
     (Object.keys(sets) as (keyof typeof sets)[]).map(category => {

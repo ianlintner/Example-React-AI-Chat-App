@@ -10,6 +10,11 @@ describe('card 10 quality gate', () => {
     expect(ALL_EVAL_CASES.length).toBeLessThanOrEqual(80);
   });
 
+  it('pins the printed golden total at 54, so docs cannot drift silently', () => {
+    // 48 baseline cases + 6 RC-P2 depth cases; README/ARCHITECTURE quote 54.
+    expect(ALL_EVAL_CASES.length).toBe(54);
+  });
+
   it('scores 100% outcome and trajectory on the mock model', async () => {
     const report = await runGoldenEval('mock');
     expect(report.summary.failed).toBe(0);

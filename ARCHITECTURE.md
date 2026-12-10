@@ -133,4 +133,4 @@ Tailwind utilities follow shadcn semantics so registry components work unmodifie
 
 ## 8. CI
 
-The single `app` job in `.github/workflows/ci.yml` runs `npm ci`, `lint` (format + `check:loc`), workspace typecheck and tests, the eval gate (48 golden trajectories + 18 injection cases), all production builds, Storybook and the full Playwright suite (web + embed). It uses the mock model and needs no services or cloud credentials.
+The single `app` job in `.github/workflows/ci.yml` runs `npm ci`, `lint` (format + `check:loc`), workspace typecheck and tests, the eval gate (54 golden trajectories + 18 injection cases), all production builds, Storybook and the full Playwright suite (web + embed). It uses the mock model and needs no services or cloud credentials.

@@ -59,7 +59,7 @@ npm ci && npm run lint && npm run typecheck && npm test && npm run eval && npx p
 ```
 
 `npm run lint` checks formatting and the ~400-line file ceiling. Tests are
-Vitest; `npm run eval` runs 48 golden trajectories plus an 18-case injection
+Vitest; `npm run eval` runs 54 golden trajectories plus an 18-case injection
 suite. The Playwright suite covers the web app (accessibility and all eight AI states); run
 `npm run e2e:embed` for the `<agent-chat>` web component. Both use the mock
 model, so CI makes no network LLM calls. Run `npm run e2e` for fresh builds and

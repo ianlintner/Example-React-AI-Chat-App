@@ -6,6 +6,7 @@
 import type { RouteOutcome } from '../router/classify';
 import { GOLDEN_CASES, type GoldenCase } from '../router/golden';
 import type { EvalCase } from './types';
+import { DEPTH_EVAL_CASES } from './cases/depth';
 
 export interface RoutingInput {
   text: string;
@@ -28,7 +29,9 @@ export interface GoalInput {
     | 'predicate-fail'
     | 'budget'
     | 'cancel'
-    | 'idempotent';
+    | 'idempotent'
+    | 'approved'
+    | 'expired';
 }
 export interface ResearchInput {
   goal: string;
@@ -41,7 +44,9 @@ export interface ResearchInput {
     | 'budget-queries'
     | 'budget-fetches'
     | 'unresolved-citation'
-    | 'no-queries';
+    | 'no-queries'
+    | 'bad-excerpt'
+    | 'artifact';
 }
 
 export const ROUTING_EVAL_CASES: readonly EvalCase<
@@ -344,4 +349,5 @@ export const ALL_EVAL_CASES: readonly EvalCase[] = [
   ...TOOL_EVAL_CASES,
   ...GOAL_EVAL_CASES,
   ...RESEARCH_EVAL_CASES,
+  ...DEPTH_EVAL_CASES,
 ];

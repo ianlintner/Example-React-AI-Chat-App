@@ -98,7 +98,7 @@ describe('loadServerConfig', () => {
   });
 });
 
-describe('/metrics access', () => {
+describe('/metrics and /router/summary access', () => {
   it('rejects a missing or wrong token when one is configured', async () => {
     const config = loadServerConfig({
       ...testEnv,
@@ -107,18 +107,20 @@ describe('/metrics access', () => {
     });
     const services = await createServices(config, testEnv);
     const app = createApp(config, services);
-    expect((await app.request('/metrics')).status).toBe(401);
-    expect(
-      (
-        await app.request('/metrics', {
-          headers: { 'x-metrics-token': 'wrong-token-value' },
-        })
-      ).status,
-    ).toBe(401);
-    const ok = await app.request('/metrics', {
-      headers: { 'x-metrics-token': 'a-long-enough-scrape-token' },
-    });
-    expect(ok.status).toBe(200);
+    for (const path of ['/metrics', '/router/summary']) {
+      expect((await app.request(path)).status).toBe(401);
+      expect(
+        (
+          await app.request(path, {
+            headers: { 'x-metrics-token': 'wrong-token-value' },
+          })
+        ).status,
+      ).toBe(401);
+      const ok = await app.request(path, {
+        headers: { 'x-metrics-token': 'a-long-enough-scrape-token' },
+      });
+      expect(ok.status).toBe(200);
+    }
     await services.close();
   });
 });

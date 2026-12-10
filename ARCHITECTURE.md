@@ -125,6 +125,17 @@ Every port binds to `127.0.0.1`. Postgres uses `trust` auth on loopback (no pass
 | `INNGEST_SIGNING_KEY`                          | unset                                       | Required outside dev mode                                    |
 | `POSTGRES_PORT` / `REDIS_PORT`                 | `55432` / `56379`                           | Host ports for compose                                       |
 
+`GET /router/summary` returns counts-only routing telemetry (mode × source,
+agreement, fallbacks, errors) from `routerRegistry`; it works with no Postgres
+and is guarded by the same `x-metrics-token` check as `/metrics`. The Grafana
+"Routing: shadow vs live" row uses only the existing `route_decisions_total`
+and `route_decision_agreement_total` names. No prompts, user ids or raw
+decision text leave the process.
+
+`npm run eval:live` (manual, Ian-run) needs the local Switchyard gateway on
+`LLM_BASE_URL` and writes `eval-report.json` (`EVAL_REPORT` overrides). CI
+stays on `LLM_PROVIDER=mock`; see README "Live eval (manual)".
+
 ## 7. UI
 
 TanStack Start + React 19 + Tailwind v4 + shadcn/ui on Base UI, with `@assistant-ui/react` as the chat runtime (wired to `/chat` in card 4) and shadcn **AI Elements** for agent visuals. The visual direction is **Instrument Panel** (RESEARCH-UI.md §4): graphite `#0B0D0F`, amber `#F5A524` signal, Inter for UI, JetBrains Mono with tabular numerals for traces, 120–260 ms motion that collapses under `prefers-reduced-motion`, and light-theme parity. Light `--accent` is `#9A5B00` (not `#B26B00`) to pass WCAG 1.4.3.

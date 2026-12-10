@@ -66,8 +66,35 @@ model, so CI makes no network LLM calls. Run `npm run e2e` for fresh builds and
 both suites.
 
 Other useful commands: `npm run build`, `npm run e2e:embed`,
-`npm run check:size:embed`, `npm run storybook`, `npm run eval:live` (local
-gateway only; never in CI).
+`npm run check:size:embed`, `npm run storybook`.
+
+## Live eval (manual)
+
+`npm run eval:live` is an Ian-run command, not a CI gate. CI always uses
+`LLM_PROVIDER=mock` and makes no network model calls.
+
+Prerequisites: a local [Switchyard](https://github.com/ianlintner/switchyard)
+gateway listening on `http://localhost:4000/v1` (override with `LLM_BASE_URL`),
+with the routes named by `ROUTE_FAST` / `ROUTE_DEEP` / `ROUTE_RESEARCH`.
+`LLM_API_KEY` is optional and never logged. Set `SESSION_SECRET` as usual.
+
+```bash
+npm run eval:live
+```
+
+The command runs the deterministic golden and injection suites, then a live
+gateway probe (one minimal chat completion per configured route). It writes
+`eval-report.json` in the repo root — override the path with `EVAL_REPORT`.
+Set `EVAL_MODE` unset (or `mock`) for the offline `npm run eval` gate.
+
+To watch routing while exercising the app locally, query
+`http://127.0.0.1:8787/router/summary` (GET). It returns counts by decision
+mode and source, agreement and fallbacks from the in-process registry (no
+Postgres needed). It uses the same `x-metrics-token` guard as `/metrics`. The
+Grafana dashboard `agent-observability.json` has a "Routing: shadow vs live"
+row built on the existing `route_decisions_total` and
+`route_decision_agreement_total` metrics. Neither surface exposes prompts,
+user ids or raw decision text.
 
 ## Layout
 

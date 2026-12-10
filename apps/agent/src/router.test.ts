@@ -70,11 +70,43 @@ describe('routing metrics and data part', () => {
     const metrics = await app.request('/metrics');
     expect(metrics.status).toBe(200);
     const text = await metrics.text();
-    expect(text).toContain('route_decisions_total');
-    expect(text).toContain('route_decision_margin');
-    expect(text).toContain('route_decision_latency_ms');
-    expect(text).toContain('route_decision_agreement_total');
+    const names = (await routerRegistry.getMetricsAsJSON()).map(m => m.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'route_decisions_total',
+        'route_decision_margin',
+        'route_decision_latency_ms',
+        'route_decision_agreement_total',
+        'route_fallback_total',
+        'route_errors_total',
+      ]),
+    );
+    for (const name of [
+      'route_decisions_total',
+      'route_decision_margin',
+      'route_decision_latency_ms',
+      'route_decision_agreement_total',
+    ]) {
+      expect(text).toContain(name);
+    }
     expect(routerRegistry.contentType).toContain('text/plain');
+
+    const summaryRes = await app.request('/router/summary');
+    expect(summaryRes.status).toBe(200);
+    const summary = (await summaryRes.json()) as {
+      decisions: Record<string, Record<string, number>>;
+      agreement: { true: number; false: number };
+      fallbacks: Record<string, number>;
+      errors: Record<string, number>;
+    };
+    // Shadow mode records the proposed typed decision under mode=shadow.
+    expect(summary.decisions.shadow?.['typed-router']).toBeGreaterThan(0);
+    expect(summary.agreement.true + summary.agreement.false).toBeGreaterThan(0);
+    expect(summary.fallbacks).toBeTypeOf('object');
+    expect(summary.errors).toBeTypeOf('object');
+    const serialized = JSON.stringify(summary);
+    expect(serialized).not.toContain('test-user');
+    expect(serialized).not.toContain('fix this TypeScript bug');
     await services.close();
   });
 });

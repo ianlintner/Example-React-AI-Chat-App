@@ -15,6 +15,7 @@ import type { AppEnv } from './http';
 import { mountChatRoutes } from './routes/chat';
 import { mountThreadRoutes } from './routes/threads';
 import { routerRegistry } from './router-obs';
+import { getRouterSummary } from './router-summary';
 import { createAgentMetrics } from '@agent-chat/agent-core';
 import { mountRunRoutes } from './runs/routes';
 
@@ -83,21 +84,32 @@ export function createApp(config: ServerConfig, services: Services) {
     } satisfies HealthResponse),
   );
 
+  /** Same guard as /metrics: both expose process telemetry, not user data. */
+  function metricsTokenOk(header: string | undefined): boolean {
+    if (!config.metricsToken) return true;
+    const a = Buffer.from(header ?? '');
+    const b = Buffer.from(config.metricsToken);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
   /**
    * Prometheus scrape endpoint. Open on loopback only; a non-loopback
    * listener is rejected at boot unless METRICS_TOKEN is configured.
    */
   app.get('/metrics', async c => {
-    if (config.metricsToken) {
-      const supplied = c.req.header('x-metrics-token') ?? '';
-      const a = Buffer.from(supplied);
-      const b = Buffer.from(config.metricsToken);
-      if (a.length !== b.length || !timingSafeEqual(a, b)) {
-        return c.json({ error: 'unauthorized' }, 401);
-      }
+    if (!metricsTokenOk(c.req.header('x-metrics-token'))) {
+      return c.json({ error: 'unauthorized' }, 401);
     }
     const body = await routerRegistry.metrics();
     return c.body(body, 200, { 'content-type': routerRegistry.contentType });
+  });
+
+  /** Read-only counts-only view of shadow vs live routing decisions. */
+  app.get('/router/summary', async c => {
+    if (!metricsTokenOk(c.req.header('x-metrics-token'))) {
+      return c.json({ error: 'unauthorized' }, 401);
+    }
+    return c.json(await getRouterSummary());
   });
 
   if (config.inngest.enabled && services.inngestClient) {

@@ -3,6 +3,8 @@
  * an in-memory SearchFetcher and a deterministic ResearchModel. Injection
  * fixtures use real page text so the sanitizer is exercised end to end.
  */
+import type { Artifact } from '@agent-chat/contract';
+import { artifactSchema } from '@agent-chat/contract';
 import { runResearch, ResearchBudgetError } from '../../research/index';
 import type {
   FetchedPage,
@@ -48,7 +50,9 @@ function modelFor(
           text:
             scenario === 'unresolved-citation'
               ? 'Claim with unresolved citation'
-              : 'Printing presses spread across Europe.',
+              : scenario === 'bad-excerpt'
+                ? 'Printing presses were invented in Japan in 1804.'
+                : 'Printing presses spread across Europe.',
           sourceId:
             scenario === 'unresolved-citation'
               ? 'missing-source'
@@ -58,6 +62,25 @@ function modelFor(
     },
   };
   return model;
+}
+
+/**
+ * Claim-by-claim check: the text of every claim must be supported by the
+ * excerpt of the fetched source that its `data-citation` points at. A claim
+ * whose excerpt came from a different page fails here even if the source id
+ * resolved correctly upstream.
+ */
+function verifyClaimExcerpts(
+  claims: readonly { citation: { sourceId: string; excerpt: string } }[],
+  fetched: ReadonlyMap<string, string>,
+): boolean {
+  if (claims.length === 0) return false;
+  return claims.every(({ citation }) => {
+    const page = fetched.get(citation.sourceId);
+    if (!page) return false;
+    const clean = sanitizeExcerpt(page, 2000);
+    return clean.includes(citation.excerpt);
+  });
 }
 
 export async function executeResearchCase(
@@ -129,6 +152,41 @@ export async function executeResearchCase(
     if (state.redacted) {
       const at = trajectory.indexOf('report');
       trajectory.splice(at < 0 ? trajectory.length : at, 0, 'summary:redacted');
+    }
+    const fetched = new Map(
+      [...pages.values()].map(p => [p.sourceId, p.text] as const),
+    );
+    if (input.scenario === 'bad-excerpt' && report.claims[0]) {
+      // Simulate a citation renderer attaching an excerpt that was never in
+      // the fetched page. The claim still resolves to a real source id, so
+      // only claim-by-claim excerpt provenance can catch the forgery.
+      report.claims[0].citation.excerpt = 'Invented in Japan in 1804.';
+    }
+    if (!verifyClaimExcerpts(report.claims, fetched)) {
+      return {
+        outcome: 'rejected:excerpt-mismatch',
+        trajectory: [
+          ...trajectory,
+          'citation:checked',
+          'rejected:excerpt-mismatch',
+        ],
+      };
+    }
+    if (input.scenario === 'artifact') {
+      const artifact: Artifact = artifactSchema.parse({
+        artifactId: 'artifact_research_eval',
+        kind: 'report',
+        title: report.goal,
+        version: 1,
+        content: report.claims.map(c => c.text).join('\n'),
+      });
+      return {
+        outcome: `artifact:${artifact.kind}:v${artifact.version}`,
+        trajectory: [
+          ...trajectory,
+          `artifact:${artifact.kind}:v${artifact.version}`,
+        ],
+      };
     }
     return {
       outcome: `report:${report.claims.length}-source${report.claims.length === 1 ? '' : 's'}`,

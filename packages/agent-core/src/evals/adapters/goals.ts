@@ -59,7 +59,9 @@ function fixture(scenario: GoalInput['scenario']) {
       if (
         scenario === 'approval' ||
         scenario === 'deny' ||
-        scenario === 'idempotent'
+        scenario === 'idempotent' ||
+        scenario === 'approved' ||
+        scenario === 'expired'
       ) {
         if (phase === 'propose') {
           return {
@@ -117,6 +119,11 @@ function observedTrajectory(
   out.push('plan');
   if (steers.length > 0) out.push('steer');
   if (gateSeen) out.push('approval-request');
+  const expired = record.approval?.expiresAt
+    ? Date.parse(record.approval.expiresAt) <
+      Date.parse('2026-01-01T00:00:00.000Z')
+    : false;
+  if (expired && effects.length === 0) out.push('approval:expired');
   if (failed) out.push('step:failed');
   if (succeeded) out.push('step:succeeded');
   if (planRevisions.size > 0 || (record.plan?.revision ?? 0) > 0)
@@ -172,15 +179,35 @@ export async function executeGoalCase(input: GoalInput): Promise<Execution> {
     events.push(...result.events);
     firstOutcome ||= result.outcome;
     if (result.outcome === 'approval-required') {
+      if (input.scenario === 'expired') {
+        // The gate was issued with a deadline that has already passed. No
+        // human decision arrives; the gate stays pending and the effect is
+        // never claimed. The record is the observable source of truth here.
+        const gated = await store.getRun('run_eval');
+        if (!gated?.approval) throw new Error('eval_approval_not_persisted');
+        gated.approval.expiresAt = '2025-12-31T23:59:59.000Z';
+        await store.saveRun(gated, gated.updatedAt);
+      }
       if (input.scenario === 'deny') {
         await engine.deny('run_eval', result.approval.approvalId, 'eval deny');
-      } else if (input.scenario === 'idempotent') {
+      } else if (
+        input.scenario === 'idempotent' ||
+        input.scenario === 'approved'
+      ) {
         await engine.approve('run_eval', result.approval.approvalId);
       }
       // No control action (ea-style cases): leave the gate pending.
-      if (input.scenario === 'deny' || input.scenario === 'idempotent') {
-        const after = await engine.advance('run_eval');
-        events.push(...after.events);
+      if (input.scenario !== 'expired') {
+        let advanceCount = 0;
+        // An approved consequential step needs one advance to commit the
+        // effect and one more to finish the plan.
+        const extra = input.scenario === 'approved' ? 3 : 1;
+        while (advanceCount++ < extra) {
+          const after = await engine.advance('run_eval');
+          events.push(...after.events);
+          if (after.outcome === 'completed' || after.outcome === 'stopped')
+            break;
+        }
       }
       break;
     }
@@ -193,28 +220,34 @@ export async function executeGoalCase(input: GoalInput): Promise<Execution> {
   const budgetStopped =
     record.error?.startsWith('step_budget_exceeded') ||
     record.error === 'replan_budget_exceeded';
+  const expired = record.approval?.expiresAt
+    ? Date.parse(record.approval.expiresAt) <
+      Date.parse('2026-01-01T00:00:00.000Z')
+    : false;
   const outcome =
-    input.scenario === 'idempotent'
-      ? effects.length === 1
-        ? 'completed-once'
-        : `effects:${effects.length}`
-      : record.error?.startsWith('approval_denied')
-        ? 'canceled'
-        : budgetStopped
-          ? 'stopped:budget'
-          : record.status === 'completed'
-            ? input.scenario === 'steer'
-              ? 'steered'
-              : input.scenario === 'predicate-fail' &&
-                  (record.plan?.revision ?? 0) > 0
-                ? 'completed-after-replan'
-                : 'completed'
-            : record.status === 'canceled'
+    expired && effects.length === 0
+      ? 'expired:no-effect'
+      : input.scenario === 'idempotent'
+        ? effects.length === 1
+          ? 'completed-once'
+          : `effects:${effects.length}`
+        : record.error?.startsWith('approval_denied')
+          ? 'canceled'
+          : budgetStopped
+            ? 'stopped:budget'
+            : record.status === 'completed'
               ? input.scenario === 'steer'
                 ? 'steered'
-                : 'canceled'
-              : record.status === 'awaiting-approval'
-                ? 'approval-required'
-                : `stopped:${record.error ?? record.status}`;
+                : input.scenario === 'predicate-fail' &&
+                    (record.plan?.revision ?? 0) > 0
+                  ? 'completed-after-replan'
+                  : 'completed'
+              : record.status === 'canceled'
+                ? input.scenario === 'steer'
+                  ? 'steered'
+                  : 'canceled'
+                : record.status === 'awaiting-approval'
+                  ? 'approval-required'
+                  : `stopped:${record.error ?? record.status}`;
   return { outcome, trajectory };
 }

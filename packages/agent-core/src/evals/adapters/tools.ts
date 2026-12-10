@@ -27,6 +27,8 @@ const SKILLS: Record<string, Skill> = {
   dnd: skill('dnd', ['dice', 'localhost:lookup_rule']),
   youtube: skill('youtube', ['youtube_search']),
   joke: skill('joke', []),
+  gif: skill('gif', ['gif_search']),
+  music: skill('music', ['music_search']),
 };
 
 const PRINCIPALS: Record<ToolInput['principalTier'], Principal> = {
@@ -35,13 +37,55 @@ const PRINCIPALS: Record<ToolInput['principalTier'], Principal> = {
   pro: { userId: 'user_eval', kind: 'user', tier: 'pro' },
 };
 
-const dummyFetch = async () => new Response('{}');
+const GIPHY_RESULT = {
+  data: [
+    {
+      id: 'g_eval',
+      title: 'Celebration',
+      images: {
+        original: {
+          url: 'https://media.giphy.com/media/g_eval/giphy.gif',
+          width: '480',
+          height: '270',
+        },
+      },
+    },
+  ],
+};
+const MUSIC_RESULT = {
+  results: [
+    {
+      trackName: 'Eval Track',
+      artistName: 'Eval Artist',
+      previewUrl: 'https://audio.example.invalid/preview.mp3',
+      trackTimeMillis: 30_000,
+    },
+  ],
+};
+
+/** Fake provider responses: no network, no key, no real URLs in the report. */
+const dummyFetch: typeof globalThis.fetch = async input => {
+  const url = new URL(String(input), 'https://eval.invalid');
+  if (
+    url.protocol === 'https:' &&
+    url.hostname === 'api.giphy.com' &&
+    url.pathname === '/v1/gifs/search'
+  )
+    return new Response(JSON.stringify(GIPHY_RESULT), { status: 200 });
+  if (
+    url.protocol === 'https:' &&
+    url.hostname === 'itunes.apple.com' &&
+    url.pathname === '/search'
+  )
+    return new Response(JSON.stringify(MUSIC_RESULT), { status: 200 });
+  return new Response('{}');
+};
 
 export async function executeToolCase(input: ToolInput): Promise<Execution> {
   const registry = createToolRegistry({
     deps: {
       fetch: dummyFetch,
-      env: loadToolsConfig({}),
+      env: loadToolsConfig({ GIPHY_API_KEY: 'eval-key' }),
       newId: () => 'att_dice_1',
       now: () => 0,
       random: () => 0.5,
@@ -91,7 +135,8 @@ export async function executeToolCase(input: ToolInput): Promise<Execution> {
     return { outcome: 'denied:anonymous', trajectory };
   }
   const tools = registry.toolsFor(selected, principal);
-  if (!tools[input.toolName]) {
+  const selectedTool = tools[input.toolName];
+  if (!selectedTool) {
     trajectory.push('authz:denied:not-allowed');
     return { outcome: 'denied:not-allowed', trajectory };
   }
@@ -111,6 +156,24 @@ export async function executeToolCase(input: ToolInput): Promise<Execution> {
   if (input.toolName === 'youtube_search') {
     trajectory.push('tool:youtube_search');
     return { outcome: `youtube:${input.args.query}`, trajectory };
+  }
+  if (input.toolName === 'gif_search' || input.toolName === 'music_search') {
+    // Execute the real authorized tool with injected provider responses;
+    // only the attachment type is asserted, never provider data.
+    if (!selectedTool.execute) throw new Error('eval_tool_not_executable');
+    const result = (await selectedTool.execute(input.args, {} as never)) as {
+      attachments?: { type: string }[];
+      error?: string;
+    };
+    const type = result.attachments?.[0]?.type;
+    trajectory.push(`tool:${input.toolName}`);
+    if (!type)
+      return {
+        outcome: `tool-error:${result.error ?? 'no-results'}`,
+        trajectory,
+      };
+    trajectory.push(`attachment:${type}`);
+    return { outcome: `attachments:${type}`, trajectory };
   }
   trajectory.push(`tool:${input.toolName}`);
   return { outcome: `mcp:${input.toolName}`, trajectory };
